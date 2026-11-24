@@ -1,3 +1,5 @@
+# Default .gitattributes for MATLAB obtained online
+
 * text=auto
 
 *.fig binary
