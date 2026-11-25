@@ -30,17 +30,35 @@ function [A, b, I1, I2, Gamma, J1, J2] = Lap2DTshape(x1, y1, x2, y2, a, ...
 % Requires: x1, y1, x2, y2 are real positive integers
 %           a is a real integer satisfying a >= 0 and a + x2 <= x1
 %           n is a real positive integer
-%           sourceFcn is a function handle accepting coordinates (x,y)
+%           sourceFcn is a function handle taking coordinates (x,y)
 %           c is a real scalar representing the exterior boundary value
 %           m is a real nonnegative integer
 % -----------------------------------
 % Example Input:
-%   [A,b,I1,I2,Gamma,J1,J2] = Lap2DTshape(4,2,2,2,1,1);
+%   sourceFcn = @(x,y) x+y;
+%   [A,b,I1,I2,Gamma,J1,J2] = ...
+%       Lap2DTshape(4,2,2,2,1,1,sourceFcn,1,1);
+% Note:
+%   Subdomain 1: [0,4] x [0,2]
+%   Subdomain 2: [1,3] x [2,4]
+%   Uniform grid spacing h = 1.
+%   Source function f(x,y) = x+y.
+%   Exterior Dirichlet BCs u = 1.
+%   Degree of overlap m = 1.
+%
 % Example Output:
-%   A is a sparse 5x5 matrix
-%   b = [1;1;1;1;1]
-%   I1 = [1;2;3], I2 = 4, Gamma = 5
-%   J1 = [1;2;3;5], J2 = [4;5]
+%   A (sparse 5x5 matrix) with the full representation:
+%       [ 4  -1   0   0   0 ]
+%       [-1   4  -1   0  -1 ]
+%   A = [ 0  -1   4   0   0 ]
+%       [ 0   0   0   4  -1 ]
+%       [ 0  -1   0  -1   4 ]
+%   b = [5;4;7;8;6]
+%   I1 = [1;2;3]
+%   I2 = 4
+%   Gamma = 5
+%   J1 = [1;2;3;4;5]
+%   J2 = [2;4;5]
 
 
 % Default arguments and assertions 
