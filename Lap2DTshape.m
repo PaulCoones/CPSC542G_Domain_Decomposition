@@ -110,6 +110,7 @@ N2 = Nx2*Ny2;            % Interior unknown nodes in Subdomain 2
 NGamma = Nx2;            % Interface unknown nodes
 dimA = N1+N2+NGamma;     % Total number of unknowns
 
+% In accordance to Yousef Saad's Sparse Iterative Methods Chapter 14.
 % Record the global indices relative to the resulting matrix A.
 % The unknowns are ordered so that A has the following structure:
 %        [ B1    0    E1 ]
@@ -325,19 +326,41 @@ end
 
 end
 
-% Example Usage: Of I1, I2, and Gamma:
-% % Extract the interior coefficient matrices
+% % Example Usage: Of I1, I2, J1, J2, and Gamma indices.
+% % Recall that:
+% % The unknowns are ordered so that A has the following structure:
+% %        [ B1    0    E1 ]
+% %    A = [  0   B2    E2 ]
+% %        [ E1'  E2'    C ]
+% % B1 and B2 correspond to the interiors of subdomains 1 and 2.
+% % E1 and E2 represent the coupling between their respective
+% % subdomain interiors and the shared interface.
+% % C corresponds to the interface unknowns.
+% % The zero blocks arise because the two subdomain interiors
+% % do not have any direct finite-difference connections.
+% % All interaction between them occurs through the interface.
+% % ------------------------------
+% % Extract the interior coefficient matrices:
 % B1 = A(I1,I1);
 % B2 = A(I2,I2);
 % 
-% % Extract the coupling matrices
+% % Extract the coupling matrices:
 % E1 = A(I1,Gamma);
 % E2 = A(I2,Gamma);
 % 
-% % Extract the interface coefficient matrix
+% % Extract the interface coefficient matrix:
 % C = A(Gamma,Gamma);
 % 
-% % Extract the corresponding right-hand-side vectors
+% % Extract the corresponding right-hand-side vectors:
 % f1 = b(I1);
 % f2 = b(I2);
 % fGamma = b(Gamma);
+%
+% % Note that J1 contains I1 and more. So, we can
+% % construct the overlapping subdomain coefficient matrices by taking:
+% A1 = A(J1,J1);
+% A2 = A(J2,J2);
+% 
+% % Extract the corresponding right-hand-side vectors:
+% f1 = b(J1);
+% f2 = b(J2);
