@@ -1,4 +1,4 @@
-% A = LShapedDomain(n1, m1, n2, m2, h) Returns the 5-point
+% A = LShapedDomain(n1, m1, n2, m2, overlap_degree, h) Returns the 5-point
 % stencil finite difference discretization (scaled by 1/h^2) of the
 % Laplacian on an L shaped domain made of two rectangular subdomains:
 %
@@ -10,24 +10,31 @@
 %
 % Dirichlet boundary conditions are assumed on the outer boundary, so A
 % only contains the interior grid points. These are numbered column-wise
-% (bottom to top, left to right).
+% (bottom to top, left to right). The overlap_degree defines the amount of
+% overlap across the interior boundary between the two subdomains
+% (overlap_width = overlap_degree*h).
 % Requires: n1, m1, n2, m2 are positive numbers that are integer
 %           multiples of h, with n2 < n1
+%           overlap_degree is a non-negative integer such that
+%           overlap_width is smaller than both m1 and m2
 %           h is a finite positive number (the grid spacing)
-% Time Complexity: ??? TODO ???
-% (TODO: the ordering may change after implementation)
-% Example input: LShapedDomain(2, 1, 1, 2, 0.5)
-% Example output: full(A) = [16	-4	0	0	0	0	-4
-%                           -4	16	-4	0	0	0	0
-%                           0	-4	16	0	0	0	0
-%                           0	0	0	16	-4	0	0
-%                           0	0	0	-4	16	-4	0
-%                           0	0	0	0	-4	16	-4
-%                           -4	0	0	0	0	-4	16]
+% Unknowns are ordered [domain 1; domain 2; interface band C], each block
+% numbered column-wise (bottom to top, left to right).
+% Time Complexity: O(N) time and memory, where N is the number of interior
+%           points, N = (n1/h - 1)(m1/h - 1) + (n2/h - 1)(m2/h)
+% Example input: [A, N1, N2, NC] = LShapedDomain(2, 1, 1, 2, 1, 0.5)
+% Example output: N1 = 3, N2 = 3, NC = 1,
+%           full(A) = [16 -4  0  0  0  0 -4
+%                      -4 16 -4  0  0  0  0
+%                       0 -4 16  0  0  0  0
+%                       0  0  0 16 -4  0 -4
+%                       0  0  0 -4 16 -4  0
+%                       0  0  0  0 -4 16  0
+%                      -4  0  0 -4  0  0 16]
 %           with interior grid points numbered as:
-%              1
+%              3
 %              2
-%              3   4   5   6   7
+%              1   7   4   5   6
 function A = LShapedDomain(n1, m1, n2, m2, overlap_degree, h)
     % TODO: first we implement as a full matrix, then sparsify
     
