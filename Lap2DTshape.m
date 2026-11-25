@@ -131,10 +131,11 @@ Gamma = (N1+N2+1:dimA)';
 % Determine the number of connections between adjacent unknowns.
 numConnections = (Nx1-1)*Ny1 + Nx1*(Ny1-1) ... % Subdomain 1 horiz + vertical connections
                + (Nx2-1)*Ny2 + Nx2*(Ny2-1) ... % Subdomain 2 horiz + vertical connections
-               + (NGamma-1) + 2*NGamma;        % Interface horiz + vertical connections
+               + (NGamma-1) + 2*NGamma;        % Interface   horiz + vertical connections
 
 % According to the 5-point stencil, each unknown contributes one diagonal
-% entry (4), while EACH connection contributes two symmetric off-diagonal entries (-1).
+% entry (specifically = 4), while EACH connection contributes two symmetric off-diagonal 
+% entries (specifically = -1).
 numNNZ = dimA+2*numConnections;
 
 % Allocate space.
@@ -149,7 +150,6 @@ values = -ones(numNNZ,1); % Assume entries are -1 unless told otherwise,
                           % stencil (before scaling by 1/h^2)
 b = zeros(dimA,1);
 
-
 % Assign all diagonal entries according to the 5-point stencil
 % which guarantees a 4 in the diagonal position.
 % All remaining entries have a coefficient of -1 (before scaling) again 
@@ -159,7 +159,6 @@ cols(1:dimA) = (1:dimA)';
 values(1:dimA) = 4;
 
 count = dimA; % Number of (row,col,value)'s filled out so far
-
 
 % Iterate over all interior unknown nodes.
 % Here i corresponds to the horizontal grid index (x-coordinate),
@@ -254,19 +253,19 @@ clear rows cols values
 
 % Incorporate the constant Dirichlet boundary condition u = c
 % into the right-hand size source vector b.
-% See appendix for more information.
-if c ~= 0
+% See appendix for more information on this:
+if c ~= 0 % Not needed if c = 0, homogeneous BCs
     b = b+(c/h^2)*sum(A,2);
 end
 
-% Apply uniform mesh-spacing factor.
+% Apply the (uniform) mesh-spacing factor to all matrix entries.
 A = A ./ h^2;
 
 %%%% AI Acknowledgement: To determine the overlap, we got help from
 %%%% chatGPT.
 %%%%
 % If and only if m is specified, construct overlapping subdomains J1 and 
-% J2 for subsequent use in the additive and multiplicative Schwarz methods
+% J2 for subsequent use in the additive and multiplicative Schwar   z methods
 if nargout > 5
     % Initially, each overlapping subdomain consists of its
     % respective interior unknowns and the shared interface.
@@ -274,6 +273,7 @@ if nargout > 5
     % precisely Gamma.
     J1 = [I1; Gamma];
     J2 = [I2; Gamma];
+
 
     % Extend both subdomains by m additional layers of unknowns.
     %
@@ -304,11 +304,13 @@ if nargout > 5
 
     for r = 1:m
 
+
         % If both subdomains already contain all unknowns,
         % further extension is unnecessary.
         if numel(J1) == dimA && numel(J2) == dimA
             break;
         end
+
 
         % Extend subdomain 1 by one layer, unless it already
         % contains all unknowns of the computational domain.
@@ -316,12 +318,15 @@ if nargout > 5
             J1 = find(any(A(:,J1),2));
         end
 
+
         % Extend subdomain 2 in the same manner.
         if numel(J2) < dimA
             J2 = find(any(A(:,J2),2));
         end
 
+
     end
+
 
 end
 %%%% END OF CHATGPT USAGE
