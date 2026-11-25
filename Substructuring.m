@@ -1,0 +1,132 @@
+% u = Substructuring(A, b, Ik, Gamma)
+%   Solves the sparse linear system A*u = b by non-overlapping
+%   substructuring (the Schur complement method). The unknowns are split
+%   into the interiors of K subdomains, Ik{1},...,Ik{K}, and the shared
+%   interface Gamma. In parallel, each subdomain block Bk = A(Ik{k},Ik{k})
+%   is Cholesky factored (Bk = Lk*Lk') and its contribution to the
+%   interface system is formed. The interface system
+%       S*uG = gS,  where  S  = C - sum_k Ek'*inv(Bk)*Ek
+%                          gS = g - sum_k Ek'*inv(Bk)*fk
+%   with C = A(Gamma,Gamma), Ek = A(Ik{k},Gamma), g = b(Gamma) and
+%   fk = b(Ik{k}), is then solved directly. Finally, each subdomain's
+%   unknowns are recovered in parallel by back-substitution,
+%       uk = inv(Bk)*(fk - Ek*uG),
+%   using the Cholesky factors (inv(Bk) is never formed).
+% Returns:
+%   u, the solution of A*u = b, where u(Ik{k}) holds the unknowns of
+%   subdomain k and u(Gamma) holds the interface unknowns
+% Requires: A is a sparse symmetric positive definite N x N matrix with
+%           no coupling between different subdomain interiors, i.e.
+%           A(Ik{i},Ik{j}) = 0 for i ~= j
+%           b is a real N x 1 vector
+%           Ik is a 1 x K cell array, where Ik{k} holds the global
+%           indices of the interior unknowns of subdomain k
+%           Gamma is a vector of the global indices of the interface
+%           unknowns, such that Ik{1},...,Ik{K} and Gamma together
+%           contain each index in 1:N exactly once
+%           A parallel pool is optional: without one, the parfor loops
+%           run serially
+% -----------------------------------
+% Example Input:
+%   sourceFcn = @(x,y) x+y;
+%   [A,b,I1,I2,Gamma] = Lap2DTshape(4,2,2,2,1,1,sourceFcn,1,1);
+%   u = Substructuring(A, b, {I1, I2}, Gamma);
+%
+% Example Output:
+%   u = [1.9562; 2.8247; 2.4562; 2.7216; 2.8866]
+
+function u = Substructuring(A, b, Ik, Gamma)
+    % Easy implementation
+    % TODO - generalize for k subdomains
+    C = A(Gamma, Gamma);
+    g = b(Gamma);
+
+    % Solve the individual systems Ekp, fkp (parallelize)
+    K = numel(Ik);
+
+    Bk = cell(1, K);  Ek = cell(1, K);  fk = cell(1, K);
+    for k = 1:K
+        Bk{k} = A(Ik{k}, Ik{k});
+        Ek{k} = A(Ik{k}, Gamma);
+        fk{k} = b(Ik{k});
+    end
+
+    Lk = cell(1, K);
+    Ekp = cell(1, K);
+    fkp = cell(1, K);
+
+    S = C;
+    gS = g;
+
+    parfor k=1:K
+        L = chol(Bk{k}, 'lower'); % LkLk' = Bk
+
+        E = L \ Ek{k};
+        f = L \ fk{k};
+
+        
+        S = S - E'*E;
+        gS = gS - E'*f; 
+
+        Ekp{k} = E;
+        fkp{k} = f;
+        Lk{k} = L;
+    end
+
+    uG = full(S) \ gS; % S*uG = gS
+
+    % solve for u's of each subdomain (parallelize)
+    uk = cell(1, K);
+    parfor k=1:K
+        uk{k} = Lk{k}' \ (fkp{k} - Ekp{k}*uG);
+    end
+
+    u = zeros(size(b));
+    for k=1:K
+        u(Ik{k}) = uk{k};
+    end
+    u(Gamma) = uG;
+end
+
+
+%%% Personal Notes - Ignore
+
+% When discretized into solutions for each domain we get:
+% B1*u1 + E1*ug = f1
+% B2*u2 + E2*ug = f2
+% E1'*u1 + E2'*u2 + C*ug = g
+
+% Re-arranging equation 1 & 2 above to solve for x:
+% u1 = B1^(-1)*f1 - B1^(-1)E1*ug
+% u2 = B2^(-1)*f2 - B2^(-1)E2*ug
+
+% substituting into equation 3:
+% E1'*u1 + E2'*u2 + C*ug = g
+% E1'*B1^(-1)*f1 - E1'*B1^(-1)*E1*ug + ...
+%   E2'*B2^(-1)*f2 - E2'*B2^(-1)*E2*ug + C*ug = g
+% (C - E1'*B1^(-1)*E1 - E2'*B2^(-1)*E2)ug = g - E1'B1^(-1)f1 - ...
+%   E2'B2^(-1)f2
+
+% Here S = C - E1'*B1^(-1)*E1 - E2'*B2^(-1)*E2
+%      gS = g - E1'*B1^(-1)*f1 - E2'*B2^(-1)*f2
+
+% Using cholesky, we get:
+% L1 s.t. L1L1' = B1
+% L2 s.t. L2L2' = B2
+
+% Substituting to S:
+% S = C - E1'*(L1L1')^(-1)*E1 - E2'*(L2L2')^(-1)*E2
+%   = C - E1'*L1'^(-1)L1^(-1)E1 - E2'*L2'^(-1)L2^(-1)E2
+%   = C - (L1^(-1)E1)'(L1^(-1)E1) - (L2^(-1)E2)'(L2^(-1)E2)
+
+% Instead of directly computing the inverse we can solve the linear
+% systems for L1^(-1)E1 and L2^(-1)E2 (refer below)
+
+% Then consider gS:
+% gS = g - E1'*B1^(-1)*f1 - E2'*B2^(-1)*f2
+%    = g - E1'*(L1L1')^(-1)*f1 - E2'*(L2L2')^(-1)*f2
+%    = g - E1'L1'^(-1)L1^(-1)*f1 - E2'L2'^(-1)L2^(-1)*f2
+%    = g - (L1^(-1)E1)'L1^(-1)f1 - (L2^(-1)E2)'L2^(-1)f2
+
+% We already solve L1^(-1)E1, L1^(-1)E2, and we can similarly solve for
+% L1^(-1)f1, L2^(-1)f2 using a linear system
