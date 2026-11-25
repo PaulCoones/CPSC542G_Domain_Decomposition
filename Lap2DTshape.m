@@ -62,6 +62,7 @@ function [A, b, I1, I2, Gamma, J1, J2] = Lap2DTshape(x1, y1, x2, y2, a, ...
 
 
 % Default arguments and assertions 
+% Converts doubles to integers if necessary
 arguments
     x1 (1,1) double {mustBePositive, mustBeInteger} = 4
     y1 (1,1) double {mustBePositive, mustBeInteger} = 2
@@ -261,7 +262,8 @@ end
 % Apply uniform mesh-spacing factor.
 A = A ./ h^2;
 
-%%%% To determine the overlap, we used code provided by CHATGPT.
+%%%% AI Acknowledgement: To determine the overlap, we got help from
+%%%% chatGPT.
 %%%%
 % If and only if m is specified, construct overlapping subdomains J1 and 
 % J2 for subsequent use in the additive and multiplicative Schwarz methods
@@ -327,6 +329,7 @@ end
 end
 
 % % Example Usage: Of I1, I2, J1, J2, and Gamma indices.
+% % ---
 % % Recall that:
 % % The unknowns are ordered so that A has the following structure:
 % %        [ B1    0    E1 ]
@@ -364,3 +367,87 @@ end
 % % Extract the corresponding right-hand-side vectors:
 % f1 = b(J1);
 % f2 = b(J2);
+
+%%%% AI Acknowledgement: Used ChatGPT to look at the sparsity structure
+%%%% below
+%%%%
+
+% % Construct coefficient matrices
+% [AL,~,I1L,I2L,GammaL] = Lap2DTshape(4,2,2,2,0,4);
+% [AT,~,I1T,I2T,GammaT] = Lap2DTshape(4,2,2,2,1,4);
+% 
+% % Colors
+% blue   = [0.22,0.49,0.72];
+% green  = [0.22,0.53,0.39];
+% purple = [0.56,0.39,0.72];
+% grey   = [0.20,0.20,0.20];
+% 
+% figure('Position',[100,100,1100,550]);
+% 
+% matrices = {AL,AT};
+% I1sets = {I1L,I1T};
+% I2sets = {I2L,I2T};
+% 
+% titles = {'L-shaped Domain','T-shaped Domain'};
+% 
+% for k = 1:2
+% 
+%     A = matrices{k};
+%     N1 = numel(I1sets{k});
+%     N2 = numel(I2sets{k});
+%     N = size(A,1);
+% 
+%     % Determine the indices of all nonzero entries
+%     [r,c] = find(A);
+% 
+%     % Identify nonzero entries belonging to each block
+%     maskB1 = (r <= N1) & (c <= N1);
+% 
+%     maskB2 = (r > N1) & (r <= N1+N2) ...
+%         & (c > N1) & (c <= N1+N2);
+% 
+%     maskGamma = ~(maskB1 | maskB2);
+% 
+%     subplot(1,2,k);
+%     hold on;
+% 
+%     % Set the internal plot background to grey
+%     set(gca,'Color',grey);
+% 
+%     % Plot the nonzero entries of each block
+%     plot(c(maskB1),r(maskB1),'.', ...
+%         'Color',blue,'MarkerSize',8);
+% 
+%     plot(c(maskB2),r(maskB2),'.', ...
+%         'Color',green,'MarkerSize',8);
+% 
+%     plot(c(maskGamma),r(maskGamma),'.', ...
+%         'Color',purple,'MarkerSize',8);
+% 
+%     % Add white block separators
+%     xline(N1+0.5,'--w','LineWidth',0.75);
+%     yline(N1+0.5,'--w','LineWidth',0.75);
+% 
+%     xline(N1+N2+0.5,'--w','LineWidth',0.75);
+%     yline(N1+N2+0.5,'--w','LineWidth',0.75);
+% 
+%     % Replicate MATLAB's spy axis orientation
+%     set(gca,'YDir','reverse');
+% 
+%     axis equal;
+%     xlim([0.5,N+0.5]);
+%     ylim([0.5,N+0.5]);
+% 
+%     box on;
+%     set(gca,'FontSize',11,'LineWidth',0.75);
+% 
+%     xlabel(sprintf('nz = %d',nnz(A)));
+%     title(titles{k},'FontSize',14);
+% 
+% end
+% 
+% sgtitle('Finite Difference Sparsity Structures', ...
+%     'FontSize',16,'FontWeight','bold');
+% 
+
+%%%% END OF CHATGPT USAGE
