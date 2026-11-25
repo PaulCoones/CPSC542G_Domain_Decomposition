@@ -16,19 +16,19 @@
 %           h is a finite positive number (the grid spacing)
 % Time Complexity: ??? TODO ???
 % (TODO: the ordering may change after implementation)
-% Example input: LShapedDomain(2, 1, 1, 2, 1, 0.5)
-% Example output: full(A) = [16,-4, 0,-4, 0, 0, 0;
-%                            -4,16,-4, 0, 0, 0, 0;
-%                             0,-4,16, 0, 0, 0, 0;
-%                            -4, 0, 0,16,-4, 0, 0;
-%                             0, 0, 0,-4,16,-4, 0;
-%                             0, 0, 0, 0,-4,16,-4;
-%                             0, 0, 0, 0, 0,-4,16]
+% Example input: LShapedDomain(2, 1, 1, 2, 0.5)
+% Example output: full(A) = [16	-4	0	0	0	0	-4
+%                           -4	16	-4	0	0	0	0
+%                           0	-4	16	0	0	0	0
+%                           0	0	0	16	-4	0	0
+%                           0	0	0	-4	16	-4	0
+%                           0	0	0	0	-4	16	-4
+%                           -4	0	0	0	0	-4	16]
 %           with interior grid points numbered as:
-%              3
+%              1
 %              2
-%              1   4   5   6   7
-function A = LShapedDomain(n1, m1, n2, m2, h)
+%              3   4   5   6   7
+function A = LShapedDomain(n1, m1, n2, m2, overlap_degree, h)
     % TODO: first we implement as a full matrix, then sparsify
     
     a = round(n1/h);
@@ -40,22 +40,46 @@ function A = LShapedDomain(n1, m1, n2, m2, h)
     Nx = b+d;
 
     G = zeros(Ny+1, Nx+1);
-    AtoG = configureDictionary("double", "cell");
     count = 1;
     for i=2:Ny
         for j=2:Nx
             if ((j < a - 1) || (i > (a - c) + 1))
                 G(i, j) = count;
-                AtoG{count} = {i, j};
                 count = count + 1;
             end
         end
     end
+    
+
+    idx1 = nonzeros(G(:, 1:b));
+    idx2 = nonzeros(G(:, b+2:end));
+
+    o = round(overlap_degree*h / 2);
+    idxC = nonzeros(G(a-c:end, b+1-o:b+1+o));
+
+    idx1 = setdiff(idx1, idxC);
+    idx2 = setdiff(idx2, idxC);
+
+    p = [idx1; idx2; idxC];
+    newnum = zeros(count-1, 1, 'int32');
+    newnum(p) = 1:count-1;
+    G(G > 0) = newnum(G(G > 0));
 
     A = zeros(count - 1, count - 1);
+    AtoG = zeros(count - 1, 2);
+    G
+    for i=2:Ny
+        for j=2:Nx
+            if (G(i, j) > 0)
+                AtoG(G(i, j), 1) = i;
+                AtoG(G(i, j), 2) = j;
+            end
+        end
+    end
 
     for k=1:count-1
-        [i, j] = AtoG{k};
+        i = AtoG(k, 1);
+        j = AtoG(k, 2);
         A(k, k) = 4 / h^2;
         down = G(i + 1, j);
         up = G(i - 1, j);
@@ -76,5 +100,12 @@ function A = LShapedDomain(n1, m1, n2, m2, h)
             A(k, right) = diff;
         end
     end
+
+    % For Schur complement we need A to have the structure:
+    %
+    % [B1    E1
+    %     B2 E2
+    %  F1 F2  C]
+    %
 
 end
