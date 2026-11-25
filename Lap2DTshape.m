@@ -20,8 +20,9 @@ function [A, b, I1, I2, Gamma, J1, J2] = Lap2DTshape(x1, y1, x2, y2, a, ...
 %   quantified by m, where m = 0 implies no subdomain extends into the 
 %   interior of the other.
 % Returns:
-%   A, the sparse finite-difference matrix arising from a 5 point stencil
-%   b, the source vector
+%   A, a real symmetric positive definite p x p sparse finite-difference matrix 
+%       arising from a 5 point stencil
+%   b, a real p x 1 source vector
 %   I1, the global indices of the interior unknowns for subdomain 1
 %   I2, the global indices of the interior unknowns for subdomain 2
 %   Gamma, the global indices of the (shared) interface unknowns
