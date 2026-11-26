@@ -8,12 +8,11 @@ function [u, i] = multSchwarz(A, b, Jk, tol, maxIter, uInit)
 %   through propogating residuals. Given a relative residual tolerance tol,
 %   a maximum number of FULL Schwarz iterations maxIter, and an initial 
 %   guess to the solution uInit. The global unknowns are contained among 
-%   K possibly overlapping subdomains: Jk{1},...,Jk{K}, and K
-%   non-overlapping subdomains: Ik{1},....Ik{k}
+%   K possibly overlapping subdomains: Jk{1},...,Jk{K}.
 % Returns:
 %   u, the approximate solution of A*u = b, where u(Jk{k}) holds the
 %       unknowns belonging to subdomain k
-%   i, the number of iterations performed until convergence
+%   i, the number of complete Schwarz iterations performed until convergence
 % Requires: 
 %   A is a real sparse symmetric positive definite square N x N matrix
 %   b is a real N x 1 vector
@@ -32,7 +31,7 @@ k = numel(Jk);   % Record the number of subdomains
 uIter = uInit;   % Set current iterate to the initial guess
 r = b - A*uIter; % Get the initial global residual
 
-% Calculate the b-norm to use relative stopping criterion
+% Calculate the norm of b for the relative stopping criterion
 bNorm = norm(b, 2);
 if bNorm == 0
     bNorm = 1; % Effectively absolute stopping if ||b|| = 0
@@ -40,7 +39,9 @@ end
 
 % Allocate space for the local subdomain matrices, the Cholesky
 % factorizations, the permutation matrices, and the residual update
-% matrices (called eMatrices).
+% matrices (called eMatrices)
+% Note: We need cells instead of arrays since elements of the cells do not
+% (necessarily) have the same size
 eMatrices = cell(1, k);
 cholFactors = cell(1, k);
 cholPermutations = cell(1, k);
@@ -58,9 +59,10 @@ for i = 1:k
     A_i = A(localIndices, localIndices);
 
     % Extract the matrix E, corresponding to the coupling between
-    % the local unknowns and the adjacent exterior unknowns
-    % (We use this matrix to propagate the residual during a Schwarz 
-    % iteration)    
+    % the local unknowns to the adjacent exterior unknowns outside
+    % the subdomain
+    % Note: We use this matrix to propagate the residual during a Schwarz 
+    % iteration    
     eMatrices{i} = A(boundaryIndices{i}, localIndices);
 
     % Record the sparse Cholesky factorization, as it is reused.
@@ -91,7 +93,7 @@ for i = 1:maxIter
         y = cholFactors{j}\rLocal(p);     % Forwards Sub
         x = cholFactors{j}'\y;            % Backwards Sub
 
-        % Return to the original ordering by de-permuting
+        % Return to the original ordering by "un-permuting"
         delta = zeros(numel(rLocal), 1); % Initialize since we index assign below
         delta(p) = x;
 
