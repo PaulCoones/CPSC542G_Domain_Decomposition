@@ -13,7 +13,7 @@ function [u, i] = addSchwarz(A, b, Jk, tol, maxIter, uInit, omega)
 % Returns:
 %   u, the approximate solution of A*u = b, where u(Jk{k}) holds the
 %       unknowns belonging to subdomain k
-%   i, the number of complete Schwarz iterations performed until convergence
+%   i, the number of complete Schwarz iterations performed
 % Requires:
 %   A is a real sparse symmetric positive definite square N x N matrix
 %   b is a real N x 1 vector
@@ -78,7 +78,6 @@ for i = 1:k
     % the subdomain
     % Note: We use this matrix to propagate the residual during a Schwarz 
     % iteration    
-    % Further, the call below is equivalent to A(boundaryIndices{i}, localIndices);
     eMatrices{i} = A(boundaryIndices{i}, localIndices); 
 
     % Record the sparse Cholesky factorization, as it is reused.
