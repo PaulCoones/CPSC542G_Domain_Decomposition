@@ -127,7 +127,7 @@ end
 r = b - A*uIter;
 if norm(r,2) > tol * bNorm
     warning(['Did not converge within maximum number of provided ' ...
-                                            'iterations, maxIter.']);
+             'iterations, maxIter.']);
 end
 u = uIter;
 
