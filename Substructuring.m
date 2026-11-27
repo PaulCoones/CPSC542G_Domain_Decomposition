@@ -138,14 +138,17 @@ function [x, it] = conjGrad(Sfun, g, tol, maxit)
     p = r;  
     rr = r'*r;
     for it = 1:maxit
-        Sp = Sfun(p);
-        alpha = rr / (p' * Sp);
-        x = x + alpha * p;
-        r = r - alpha * Sp;
+        Sp = Sfun(p); % compute S * p
+        alpha = rr / (p' * Sp); % find length along p which minimizes residual
+        x = x + alpha * p; % update x (Sx = g)
+        r = r - alpha * Sp; % update residual by removing component of p
         rrNew = r' * r;
         if sqrt(rrNew) <= tol * ng
             return; 
         end
+        % compute new p that is S-conjugate (p_new.'Sp_old = 0)
+        % at each step we're calculating a p orthogonal to all previous p
+        % hence after n steps, we would remove all error in the system.
         p = r + (rrNew / rr) * p;
         rr = rrNew;
     end
