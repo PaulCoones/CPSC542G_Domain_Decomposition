@@ -11,10 +11,15 @@
 %   fk = b(Ik{k}), is then solved directly. Finally, each subdomain's
 %   unknowns are recovered in parallel by back-substitution,
 %       uk = inv(Bk)*(fk - Ek*uG),
-%   using the Cholesky factors (inv(Bk) is never formed).
+%   using the Cholesky factors (inv(Bk) is never formed). If enableCG is 
+%   true (the default), the interface system is solved
+%   by conjugate gradients without forming S: each product S*p costs one
+%   forward and one back substitution per subdomain. Otherwise S is
+%   formed and the interface system is solved directly.
 % Returns:
 %   u, the solution of A*u = b, where u(Ik{k}) holds the unknowns of
 %   subdomain k and u(Gamma) holds the interface unknowns
+%   iters, the number of CG iterations used (0 for the direct solve)
 % Requires: A is a sparse symmetric positive definite N x N matrix with
 %           no coupling between different subdomain interiors, i.e.
 %           A(Ik{i},Ik{j}) = 0 for i ~= j
@@ -26,6 +31,11 @@
 %           contain each index in 1:N exactly once
 %           A parallel pool is optional: without one, the parfor loops
 %           run serially
+%           enableCG is a logical scalar (default true)
+%           tol is a positive real tolerance on the relative residual of
+%           the interface system (default 1e-8)
+%           maxit is a positive integer, the maximum number of CG
+%           iterations (default 1000)
 % -----------------------------------
 % Example Input:
 %   sourceFcn = @(x,y) x+y;
@@ -35,7 +45,17 @@
 % Example Output:
 %   u = [1.9562; 2.8247; 2.4562; 2.7216; 2.8866]
 
-function u = Substructuring(A, b, Ik, Gamma)
+function [u, iters] = Substructuring(A, b, Ik, Gamma, enableCG, tol, maxit)
+arguments
+    A
+    b
+    Ik
+    Gamma
+    enableCG (1,1) logical = true
+    tol (1,1) double = 1e-8
+    maxit (1,1) double = 1000
+end
+
     % Easy implementation
     % TODO - generalize for k subdomains
     C = A(Gamma, Gamma);
@@ -52,33 +72,42 @@ function u = Substructuring(A, b, Ik, Gamma)
     end
 
     Lk = cell(1, K);
-    Ekp = cell(1, K);
+    %Ekp = cell(1, K);
     fkp = cell(1, K);
 
-    S = C;
     gS = g;
 
     parfor k=1:K
         L = chol(Bk{k}, 'lower'); % LkLk' = Bk
 
-        E = L \ Ek{k};
+        %E = L \ Ek{k};
         f = L \ fk{k};
-
         
-        S = S - E'*E;
-        gS = gS - E'*f; 
+        gS = gS - Ek{k}'*(L' \ f); 
 
-        Ekp{k} = E;
+        %Ekp{k} = E;
         fkp{k} = f;
         Lk{k} = L;
     end
 
-    uG = full(S) \ gS; % S*uG = gS
-
+    if (enableCG)
+        Sfun = @(p) applyS(p, C, Ek, Lk);   % S is never formed
+        [uG, iters] = conjGrad(Sfun, gS, tol, maxit);
+    else
+        S = C;
+        parfor k = 1:K
+            X = Lk{k} \ Ek{k};
+            S = S - X' * X;                 % S = C - sum_k Ek'*inv(Bk)*Ek
+        end
+        uG = full(S) \ gS;
+        iters = 0;
+    end
+    
     % solve for u's of each subdomain (parallelize)
     uk = cell(1, K);
     parfor k=1:K
-        uk{k} = Lk{k}' \ (fkp{k} - Ekp{k}*uG);
+        L = Lk{k};
+        uk{k} = L' \ (fkp{k} - L \ (Ek{k}*uG));
     end
 
     u = zeros(size(b));
@@ -88,6 +117,41 @@ function u = Substructuring(A, b, Ik, Gamma)
     u(Gamma) = uG;
 end
 
+function Sp = applyS(p, C, Ek, Lk)
+    % S*p = C*p - sum_k Ek'*inv(Bk)*Ek*p, with inv(Bk) as two triangular solves
+    Sp = C * p;
+    for k = 1:numel(Lk)
+        L = Lk{k};
+        % Sp = C*p - sum_k (E_k'*B_k^{-1}E_k*p)
+        Sp = Sp - Ek{k}' * (L' \ (L \ (Ek{k} * p)));
+    end
+end
+
+function [x, it] = conjGrad(Sfun, g, tol, maxit)
+    x = zeros(size(g));
+    ng = norm(g);
+    if ng == 0
+        it = 0; 
+        return; 
+    end
+    r = g;  
+    p = r;  
+    rr = r'*r;
+    for it = 1:maxit
+        Sp = Sfun(p);
+        alpha = rr / (p' * Sp);
+        x = x + alpha * p;
+        r = r - alpha * Sp;
+        rrNew = r' * r;
+        if sqrt(rrNew) <= tol * ng
+            return; 
+        end
+        p = r + (rrNew / rr) * p;
+        rr = rrNew;
+    end
+    warning('Substructuring:noConvergence', ...
+        'CG stopped after %d iterations without reaching tol.', maxit);
+end
 
 %%% Personal Notes - Ignore
 
