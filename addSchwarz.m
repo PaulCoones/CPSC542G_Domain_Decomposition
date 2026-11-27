@@ -43,8 +43,9 @@ if bNorm == 0
 end
 
 % Allocate space for the local subdomain matrices, the Cholesky
-% factorizations, the permutation matrices, and the residual update
-% matrices (called eMatrices)
+% factorizations, the permutation matrices, the residual update
+% matrices (called eMatrices), and the local and exterior corrections
+% to the residuals at each subdomain iteration.
 % Note: We need cells instead of arrays since elements of the cells do not
 % (necessarily) have the same size
 eMatrices = cell(1, k);
@@ -54,6 +55,10 @@ boundaryIndices = cell(1, k);
 localCorrections = cell(1, k);
 exteriorCorrections = cell(1, k);
 
+% Allocate space for the number of subdomains containing each global
+% unknown var
+membership = zeros(size(b));
+
 for i = 1:k
     % Define once to avoid repeated memory reads
     localIndices = Jk{i};
@@ -61,6 +66,9 @@ for i = 1:k
     % Determine the adjacent exterior nodes bounding each subdomain
     % connectedNodeIndices = find(any(A(:, localIndices), 2));
     boundaryIndices{i} = setdiff(find(any(A(:, localIndices), 2)), localIndices);
+
+    % Track the number of subdomains containing each global unknown
+    membership(localIndices) = membership(localIndices) + 1;
 
     % Extract the matrix restricted to the i-th subdomain
     A_i = A(localIndices, localIndices);
@@ -71,7 +79,7 @@ for i = 1:k
     % Note: We use this matrix to propagate the residual during a Schwarz 
     % iteration    
     % Further, the call below is equivalent to A(boundaryIndices{i}, localIndices);
-    eMatrices{i} = A_i(boundaryIndices{i}, :); 
+    eMatrices{i} = A(boundaryIndices{i}, localIndices); 
 
     % Record the sparse Cholesky factorization, as it is reused.
     % The permutation matrix to reduce fill-in is recorded as a vector
@@ -101,7 +109,7 @@ for i = 1:maxIter
         x = cholFactors{j}'\y;        % Baackwards sub
     
         % Return to the original ordering by "un-permuting"
-        delta = zeros(numel(rLocal),1);
+        delta = zeros(numel(rLocal), 1);
         delta(p) = x;
     
         % Record the independent local corrections to later be summed
@@ -112,16 +120,21 @@ for i = 1:maxIter
     
     % Initialize the accumulated global corrections
     deltaU = zeros(size(uIter));
-    deltaR = -membership.*r;
+
+    % Record residual change within each subdomain
+    % Which accounts for all local contributions before looking at
+    % coupling with the bounding exterior
+    deltaR = -membership .* r; 
     
-    % Accumulate the local corrections sequentially
+    % Accumulate the corrections over all subdomains
     for j = 1:k
     
+        % Account for the local correction in the solution
         deltaU(Jk{j}) = deltaU(Jk{j}) + localCorrections{j};
     
+        % Account for the bounding exterior coupling residual changes
         deltaR(boundaryIndices{j}) = deltaR(boundaryIndices{j}) - ...
                                         exteriorCorrections{j};
-    
     end
     
     % Update the global solution and residual

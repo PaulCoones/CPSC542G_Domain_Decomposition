@@ -108,16 +108,16 @@ for i = 1:maxIter
     % Recompute the global residual directly after a fixed number of
     % iterations to account for accumulated FLOP rounding errors.
     % Or when the relative residual meets the requested tolerance.
-    if mod(i, 20) == 0 || norm(r, 2) <= tol * bNorm
+    if mod(i, 25) == 0 || norm(r, 2) <= tol * bNorm
         r = b - A*uIter;
-        if norm(r) <= tol*bNorm
+        if norm(r) <= tol * bNorm
             break;
         end
     end
 
     % For debugging purposes
-    if norm(r) <= tol*bNorm
-        fprintf('Error, how did you get here?!\n');
+    if norm(r) <= tol * bNorm
+        fprintf('Debugging Error, how did you get here?!\n');
         break;
     end
 
@@ -125,9 +125,9 @@ end
 
 % Final residual calculation and return value
 r = b - A*uIter;
-if norm(r,2) > tol*bNorm
-    warning(['Multiplicative Schwarz did not converge within maximum number' ...
-             'of provided iterations, maxIter.']);
+if norm(r,2) > tol * bNorm
+    warning(['Did not converge within maximum number of provided ' ...
+                                            'iterations, maxIter.']);
 end
 u = uIter;
 
