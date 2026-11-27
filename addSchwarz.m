@@ -57,18 +57,21 @@ exteriorCorrections = cell(1, k);
 
 % Allocate space for the number of subdomains containing each global
 % unknown var
+% Note: These values are important for calculating the change in residual
+% after every iteration on k subdomains
 membership = zeros(size(b));
-
 for i = 1:k
+    membership(Jk{i}) = membership(Jk{i}) + 1;
+end
+
+% In parallel, factorize A into local subdomain matrices A_i and more
+parfor i = 1:k
     % Define once to avoid repeated memory reads
     localIndices = Jk{i};
 
     % Determine the adjacent exterior nodes bounding each subdomain
     % connectedNodeIndices = find(any(A(:, localIndices), 2));
     boundaryIndices{i} = setdiff(find(any(A(:, localIndices), 2)), localIndices);
-
-    % Track the number of subdomains containing each global unknown
-    membership(localIndices) = membership(localIndices) + 1;
 
     % Extract the matrix restricted to the i-th subdomain
     A_i = A(localIndices, localIndices);
@@ -89,7 +92,7 @@ end
 % Additive Schwarz Algorithm in Residual Form
 for i = 1:maxIter
 
-    % Compute each local correction independently in parallel
+    % In parallel, compute each local correction independently
     parfor j = 1:k
     
         % Extract the permutation VECTOR from the sparse Cholesky
