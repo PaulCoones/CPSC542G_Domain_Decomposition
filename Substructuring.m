@@ -78,11 +78,12 @@ end
     gS = g;
 
     parfor k=1:K
-        L = chol(Bk{k}, 'lower'); % LkLk' = Bk
+        [L, flag, perm] = chol(Bk{k}, 'lower', 'vector') % LkLk' = Bk
 
-        %E = L \ Ek{k};
-        f = L \ fk{k};
-        
+        Ek{k} = Ek{k}(perm);
+        Ik{k} = Ik{k}(perm);
+        f = L \ fk{k}(perm);
+
         gS = gS - Ek{k}'*(L' \ f); 
 
         %Ekp{k} = E;
