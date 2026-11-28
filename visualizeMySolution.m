@@ -5,16 +5,17 @@
     visualizeMySolution.m visualizes a supplied numerical solution
     of a system assembled using Lap2DTshape.m. The supplied solution is
     never overwritten. MATLAB's unpreconditioned conjugate gradient
-    method provides a numerical reference for estimating the algebraic
-    solution error.
+    method provides a numerical reference for the printed error
+    estimates, and a direct solve (A\b) provides the reference for the
+    difference plots.
 
     Six subplots are produced:
         1. Three-dimensional numerical solution surface.
         2. Two-dimensional numerical solution heatmap.
-        3. Three-dimensional absolute difference from the CG reference.
+        3. Three-dimensional absolute difference from the direct solve.
         4. Visualization of the overlapping subdomains.
         5. Two-dimensional source function heatmap.
-        6. Two-dimensional absolute difference from the CG reference.
+        6. Two-dimensional absolute difference from the direct solve.
 
     Downsampling is used exclusively for visualization.
 %}
@@ -26,7 +27,7 @@ function [fig,stats,uRef] = ...
                              refTol,refMaxIter)
 % Returns:
 %   fig, the figure handle
-%   stats, numerical residual, error and reference solve measurements
+%   stats, numerical residual, error, CG reference and direct solve measurements
 %   uRef, the reference solution computed by MATLAB's conjugate gradient
 %
 % Requires:
@@ -172,6 +173,24 @@ stats.matrixMB = matrixInfo.bytes/1e6;
 
 
 % -----------------------------------
+% Compute the direct solve for the difference plots
+% -----------------------------------
+
+% Solve the system with a sparse direct factorization. Subplots 3 and 6
+% show the difference from this solve; the error statistics above, and
+% their printout, keep the CG reference.
+tDirect = tic;
+
+uDirect = A\b;
+
+stats.directSolveTime = toc(tDirect);
+
+% Determine the componentwise absolute difference from the direct solve.
+absDirectError = abs(uDirect-u);
+stats.directAbsErrorInf = max(absDirectError);
+
+
+% -----------------------------------
 % Determine the grid dimensions
 % -----------------------------------
 
@@ -287,18 +306,19 @@ yPlot = y(iy);
 
 UPlot = U(iy,ix);
 
-% Map the absolute error onto the same physical grid. Both the supplied
-% solution and reference use the same Dirichlet boundary value, so the
-% error at exterior boundary nodes is zero.
+% Map the absolute difference from the direct solve onto the same
+% physical grid. Both the supplied solution and the direct solve use the
+% same Dirichlet boundary value, so the difference at exterior boundary
+% nodes is zero.
 E = NaN(size(U));
 E(~isnan(U)) = 0;
 
-E(2:ny1,2:nx1) = reshape(absError(I1),Nx1,Ny1).';
+E(2:ny1,2:nx1) = reshape(absDirectError(I1),Nx1,Ny1).';
 
 E(ny1+2:ny,na+2:na+nx2) = ...
-    reshape(absError(I2),Nx2,Ny2).';
+    reshape(absDirectError(I2),Nx2,Ny2).';
 
-E(ny1+1,na+2:na+nx2) = reshape(absError(Gamma),1,[]);
+E(ny1+1,na+2:na+nx2) = reshape(absDirectError(Gamma),1,[]);
 
 EPlot = E(iy,ix);
 
@@ -505,7 +525,7 @@ set(gca,'FontSize',11);
 
 
 % -----------------------------------
-% Plot 3: Three-dimensional absolute error
+% Plot 3: Three-dimensional absolute difference from the direct solve
 % -----------------------------------
 
 subplot(2,3,3);
@@ -516,20 +536,20 @@ shading interp;
 
 xlabel('x');
 ylabel('y');
-zlabel('|u_{ref}-u|');
+zlabel('|u_{direct}-u|');
 
-title('Absolute Difference from CG (Surface)');
+title('Absolute Difference from Direct Solve (Surface)');
 
 colormap(gca,hot(256));
 
 cb = colorbar;
-cb.Label.String = '|u_{ref}-u|';
+cb.Label.String = '|u_{direct}-u|';
 
 axis tight;
 view(45,35);
 
-if stats.absErrorInf > 0
-    clim([0,stats.absErrorInf]);
+if stats.directAbsErrorInf > 0
+    clim([0,stats.directAbsErrorInf]);
 end
 
 set(gca,'FontSize',11);
@@ -647,7 +667,7 @@ set(gca,'FontSize',11);
 
 
 % -----------------------------------
-% Plot 6: Two-dimensional absolute error heatmap
+% Plot 6: Two-dimensional absolute difference from the direct solve
 % -----------------------------------
 
 subplot(2,3,6);
@@ -662,15 +682,15 @@ axis equal tight;
 xlabel('x');
 ylabel('y');
 
-title('Absolute Difference from CG (Heatmap)');
+title('Absolute Difference from Direct Solve (Heatmap)');
 
 colormap(gca,hot(256));
 
 cb = colorbar;
-cb.Label.String = '|u_{ref}-u|';
+cb.Label.String = '|u_{direct}-u|';
 
-if stats.absErrorInf > 0
-    clim([0,stats.absErrorInf]);
+if stats.directAbsErrorInf > 0
+    clim([0,stats.directAbsErrorInf]);
 end
 
 set(gca,'FontSize',11);
@@ -680,7 +700,7 @@ set(gca,'FontSize',11);
 % Overall figure title
 % -----------------------------------
 
-sgtitle(sprintf('%s: Numerical Solution and CG Reference Difference (N = %d)', ...
+sgtitle(sprintf('%s: Numerical Solution and Direct Solve Difference (N = %d)', ...
     domainType,stats.numUnknowns), ...
     'FontSize',16,'FontWeight','bold');
 

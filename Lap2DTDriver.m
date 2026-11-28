@@ -3,12 +3,28 @@
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 %% Lab2DTDriver.m
-% Driver script: TODO
+% Driver script: how substructuring (S formed explicitly) and
+% multiplicative and additive Schwarz perform on the T-shaped domain from
+% Lap2DTshape as the grid is refined, with the width of the Schwarz overlap
+% fixed (m = overlap*n grid layers). After the runs it plots each method's
+% solution with visualizeMySolution and saves the figures to plotDir.
+%
 % For each test case it reports:
-%   TODO
+%   n (h = 1/n), the overlap m in grid layers, the number of unknowns N
+%   and the number of interface unknowns NC,
+%   the run time of the reference solve, cgs on the whole system,
+%   the error of each method relative to the reference,
+%   err = ||u - uRef|| / ||uRef||, and its run time (the fastest of
+%   nRepeats runs).
 %
 % Requires on the MATLAB path:
-%   TODO
+%   Lap2DTshape.m          [A, b, I1, I2, Gamma, J1, J2] = ...
+%                              Lap2DTshape(x1, y1, x2, y2, a, n, sourceFcn, c, m)
+%   Substructuring.m       u = Substructuring(A, b, Ik, Gamma, enableCG)
+%   multSchwarz.m          multiplicative Schwarz on the overlapping sets Jk = {J1, J2}
+%   addSchwarz.m           additive Schwarz on the overlapping sets Jk = {J1, J2}
+%   GaussSource.m          sourceFcn = GaussSource(xo, yo, peak, width)
+%   visualizeMySolution.m  the six-panel plot of one solution of a Lap2DTshape system
 
 clear; clc;
 
@@ -34,16 +50,20 @@ peak = 1;
 width = 1;
 sourceFcn   = GaussSource(x1/2, y1, peak, width);   % any vectorized source term
 c           = 1;          % Dirichlet value on the outer boundary
-cgTol       = 1e-10;       % CG tolerance on the relative interface residual
-cgMaxit     = 2000;       % CG iteration limit
+cgTol       = 1e-10;      % tolerance for cgs and the Schwarz iterations
+cgMaxit     = 2000;       % iteration limit for cgs and the Schwarz iterations
 nRepeats    = 1;          % timed runs per method; the fastest is kept
 useParallel = true;       % start a parallel pool first, if the toolbox is installed
 quickTest   = false;      % true: run only the first case of each study
 saveCSV     = true;       % write the results to substructuring_results.csv
-makePlots   = false;       % plot run time against problem size for each study
+makePlots   = true;       % plot run time and error against n for each study
+visualize   = true;       % plot each method's solution with visualizeMySolution
+closePlots  = false;      % close each solution figure once it is saved
+plotDir     = 'Tshape_plots';   % folder the figures are saved in
+plotFormats = {'png', 'fig'};   % file types each figure is saved as
 
 if quickTest
-    [~, firstRows] = unique(cases(:, 4), 'first');
+    [~, firstRows] = unique(cases(:, 3), 'first');
     cases = cases(firstRows, :);
 end
 
@@ -60,9 +80,11 @@ fprintf('Parallel workers: %d (0 means the parfor loops run serially)\n', nWorke
 
 %% Warm-up: the first call of each code path is slower (compilation, worker set-up)
 [A0, b0, I10, I20, Gamma0, J10, J20] = Lap2DTshape(4, 2, 2, 2, 1, 2, sourceFcn, c, 1);
+[~, ~] = cgs(A0, b0, cgTol, cgMaxit);
 Substructuring(A0, b0, {I10, I20}, Gamma0, false);
-Substructuring(A0, b0, {I10, I20}, Gamma0, true, cgTol, cgMaxit);
-clear A0 b0 Ik0 Gamma0
+multSchwarz(A0, b0, {J10, J20}, cgTol, cgMaxit, zeros(size(b0)));
+addSchwarz(A0, b0, {J10, J20}, cgTol, cgMaxit, zeros(size(b0)), 0.5);
+clear A0 b0 I10 I20 Gamma0 J10 J20
 
 %% Run the study
 nCases   = size(cases, 1);
@@ -71,6 +93,10 @@ colNames = {'n', 'm', 'h', 'N', 'NC', 'time_ref', ...
             'err_multSchwarz', 'time_multSchwarz', ...
             'err_addSchwarz', 'time_addSchwarz'};
 res = nan(nCases, numel(colNames));
+
+methodTags   = {'Substructuring', 'multSchwarz', 'addSchwarz'};   % as in colNames
+methodLabels = {'Substructuring', 'Multiplicative Schwarz', 'Additive Schwarz'};
+uAll = cell(nCases, numel(methodTags));   % each method's solution, kept for the plots
 
 fprintf('\nerr = ||u - cgs(A, b)|| / ||cgs(A, b)||; times in seconds, fastest of %d runs\n\n', nRepeats);
 fprintf('%5s %5s %9s %9s %6s | %9s | %9s %9s | %9s %9s | %9s %9s\n', ...
@@ -104,7 +130,7 @@ for t = 1:nCases
         N = size(A, 1);  NC = numel(Gamma);
         res(t, 4:5) = [N, NC];
 
-        % Reference: sparse direct solve of the whole system
+        % Reference: cgs on the whole system
         [out, tRef] = timeRuns(@() cgs(A, b, cgTol, cgMaxit), 2, nRepeats);
         uRef = out{1};
         nRef = norm(uRef);
@@ -114,6 +140,7 @@ for t = 1:nCases
         try
             [out, tDir] = timeRuns(@() Substructuring(A, b, Ik, Gamma, false), 1, nRepeats);
             res(t, 7:8) = [norm(out{1} - uRef) / nRef, tDir];
+            uAll{t, 1} = out{1};
         catch err
             fprintf('Case %d: substructuring with S formed failed: %s\n', t, err.message);
         end
@@ -123,6 +150,7 @@ for t = 1:nCases
         try
             [out, tDir] = timeRuns(@() multSchwarz(A, b, Jk, cgTol, cgMaxit, zeros(size(b))), 1, nRepeats);
             res(t, 9:10) = [norm(out{1} - uRef) / nRef, tDir];
+            uAll{t, 2} = out{1};
         catch err
             fprintf('Case %d: Multi Schwarz failed: %s\n', t, err.message);
         end
@@ -131,6 +159,7 @@ for t = 1:nCases
         try
             [out, tDir] = timeRuns(@() addSchwarz(A, b, Jk, cgTol, cgMaxit, zeros(size(b)), 0.5), 1, nRepeats);
             res(t, 11:12) = [norm(out{1} - uRef) / nRef, tDir];
+            uAll{t, 3} = out{1};
         catch err
             fprintf('Case %d: Add Schwarz failed: %s\n', t, err.message);
         end
@@ -153,28 +182,99 @@ if saveCSV
     fprintf('Results written to substructuring_results.csv\n');
 end
 
-%% Plots: run time of each method, one panel per study
+%% Plots, each saved to plotDir in every format in plotFormats
+if (makePlots || visualize) && ~isfolder(plotDir)
+    mkdir(plotDir);
+end
+
+% Summary: run time and error of each method against n, one row per study
 if makePlots
-    studyTitles = {'Refine h (fixed domain, 2x2 subdomains)'};
+    studyTitles = {sprintf('Refine h, overlap %g', overlap)};   % one entry per study number
     xVar = {'n'};
-    
-
-    %xLab = {'Unknowns N', 'Subdomains m', 'Subdomains m'};
-
-    figure('Name', 'Substructuring run times');
-    for st = 1:3
-        rows = results(results.study == st, :);
-        if isempty(rows), continue; end
-        subplot(1, 3, st);
+    xLab = {'n = 1/h'};
+    lineColors = lines(4);   % cgs, then the three methods: each keeps its color in both panels
+    studies = unique(results.study(~isnan(results.N)));
+    figSum = figure('Name', 'T-shape study: run time and error');
+    for i = 1:numel(studies)
+        st = studies(i);
+        rows = results(results.study == st & ~isnan(results.N), :);
         x = rows.(xVar{st});
-        loglog(x, rows.time_ref, 'o-', x, rows.time_direct, 's-', x, rows.time_CG, '^-');
-        grid on;
-        xlabel(xLab{st});
-        ylabel('Time (s)');
-        title(studyTitles{st});
-        %legend({'A\b', 'Substructuring, S formed', 'Substructuring, CG'}, ...
-        %       'Interpreter', 'none', 'Location', 'northwest');
+
+        ax = subplot(numel(studies), 2, 2*i - 1);
+        ax.ColorOrder = lineColors;
+        hold(ax, 'on');
+        plot(ax, x, rows.time_ref, 'o-', x, rows.time_Substructuring, 's-', ...
+             x, rows.time_multSchwarz, '^-', x, rows.time_addSchwarz, 'd-');
+        set(ax, 'XScale', 'log', 'YScale', 'log');
+        xticks(ax, unique(x));
+        grid(ax, 'on');
+        box(ax, 'on');
+        xlabel(ax, xLab{st});
+        ylabel(ax, 'Time (s)');
+        title(ax, [studyTitles{st} ': run time']);
+        legend(ax, [{'cgs (reference)'}, methodLabels], 'Location', 'northwest');
+
+        ax = subplot(numel(studies), 2, 2*i);
+        ax.ColorOrder = lineColors(2:4, :);
+        hold(ax, 'on');
+        plot(ax, x, rows.err_Substructuring, 's-', x, rows.err_multSchwarz, '^-', ...
+             x, rows.err_addSchwarz, 'd-');
+        set(ax, 'XScale', 'log', 'YScale', 'log');
+        xticks(ax, unique(x));
+        grid(ax, 'on');
+        box(ax, 'on');
+        xlabel(ax, xLab{st});
+        ylabel(ax, '||u - u_{cgs}|| / ||u_{cgs}||');
+        title(ax, [studyTitles{st} ': error relative to cgs']);
+        legend(ax, methodLabels, 'Location', 'best');
     end
+    drawnow;
+    saveFigure(figSum, plotDir, 'summary_time_and_error', plotFormats);
+end
+
+% Each method's solution on each case, plotted with visualizeMySolution
+if visualize
+    for t = 1:nCases
+        if all(cellfun(@isempty, uAll(t, :)))
+            continue                    % the case failed, or repeats an earlier row
+        end
+        n = cases(t, 1);
+        m = cases(t, 2);
+
+        % Rebuild the system instead of keeping every case's A in memory
+        [A, b, I1, I2, Gamma, J1, J2] = Lap2DTshape(x1, y1, x2, y2, a, ...
+                                        n, sourceFcn, c, m);
+        for k = 1:numel(methodTags)
+            if isempty(uAll{t, k})
+                continue                % this method failed on this case
+            end
+            fprintf('\n========== %s, n = %d, m = %g ==========\n', methodLabels{k}, n, m);
+            try
+                [fig, stats] = visualizeMySolution(uAll{t, k}, A, b, I1, I2, Gamma, J1, J2, ...
+                                                   x1, y1, x2, y2, a, n, m, c, sourceFcn);
+                fig.Name = sprintf('%s, n = %d, m = %g', methodLabels{k}, n, m);
+                sgtitle(fig, sprintf('%s: %s, n = %d, m = %g (N = %d)', methodLabels{k}, ...
+                                     stats.domainType, n, m, stats.numUnknowns), ...
+                        'FontSize', 16, 'FontWeight', 'bold');
+                drawnow;
+                saveFigure(fig, plotDir, sprintf('n%03d_m%g_%s', n, m, methodTags{k}), ...
+                           plotFormats);
+                if closePlots
+                    close(fig);
+                end
+            catch err
+                fprintf('Case %d, %s: plotting failed: %s\n', t, methodLabels{k}, err.message);
+            end
+        end
+        clear A b I1 I2 Gamma J1 J2
+    end
+end
+
+if makePlots || visualize
+    if makePlots
+        figure(figSum);                 % bring the summary to the front
+    end
+    fprintf('\nFigures saved to %s\n', fullfile(pwd, plotDir));
 end
 
 %% Local functions
@@ -187,5 +287,19 @@ function [out, tBest] = timeRuns(fun, nOut, nRepeats)
         tStart = tic;
         [out{1:nOut}] = fun();
         tBest = min(tBest, toc(tStart));
+    end
+end
+
+function saveFigure(fig, folder, name, formats)
+% Saves fig in folder as name.<ext> for each extension in formats:
+% 'fig' writes a MATLAB figure file, and any other extension (png, jpg,
+% pdf, ...) goes through exportgraphics.
+    for i = 1:numel(formats)
+        file = fullfile(folder, [name '.' formats{i}]);
+        if strcmpi(formats{i}, 'fig')
+            savefig(fig, file);
+        else
+            exportgraphics(fig, file, 'Resolution', 150);
+        end
     end
 end
