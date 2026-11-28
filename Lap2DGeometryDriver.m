@@ -16,6 +16,8 @@
 % visualizeMySolution, and saves the figures to plotDir. The plots compare
 % each solution with a direct solve (A\b), done once per case and handed to
 % visualizeMySolution; the table's errors are against cgs.
+% Each run gets its own folder, by default in your MATLAB Drive, holding
+% the CSV, the plots and a log of everything printed.
 %
 % For each test case it reports:
 %   the domain, n (h = 1/n), the overlap m in grid layers, the number of
@@ -48,7 +50,7 @@ geoms = {
     'Asymmetric T',  4, 2, 2, 2, 0.5
     'Narrow T',      4, 2, 1, 2, 1.5      % same bottom, interface half as long
 };
-nList   = [16 32 64 128 256 512 1028 2048 4096];   % grid resolutions run for every domain (h = 1/n)
+nList   = [16 32 64 128 256 512 1028 2048];   % grid resolutions run for every domain (h = 1/n)
 overlap = 0.25;      % width of the Schwarz overlap: m = overlap*n grid layers
 
 peak  = 1;
@@ -66,7 +68,7 @@ useParallel = true;       % start a parallel pool first, if the toolbox is insta
 quickTest   = false;      % true: run only the first n in nList
 
 saveCSV     = true;       % progressively write results to csvFile
-csvFile     = 'geometry_results.csv';
+csvFile     = 'geometry_results.csv';   % name of the CSV; may include a folder
 
 makePlots   = true;       % plot run time, error and cgs iterations on each domain
 visualize   = true;       % plot each method's solution with visualizeMySolution
@@ -74,9 +76,47 @@ closePlots  = true;       % close each solution figure once it is saved
 plotDir     = 'geometry_plots';
 plotFormats = {'png', 'fig'};
 
+resultsRoot = '';         % folder for each run's results; '' = 'DD results' in your MATLAB Drive
+logFile     = 'geometry_log.txt';   % everything printed in the Command Window
+
 if quickTest
     nList = nList(1);
 end
+
+
+%% Output folder: one per run, inside MATLAB Drive unless resultsRoot says otherwise
+
+if isempty(resultsRoot)
+
+    try
+        resultsRoot = fullfile(matlabdrive, 'DD results');   % needs MATLAB Connector running
+    catch
+        warning(['MATLAB Drive not found (install and start MATLAB Connector); ' ...
+                 'saving results under %s.'], pwd);
+        resultsRoot = pwd;
+    end
+
+end
+
+[~, runName] = fileparts(csvFile);
+
+runDir = fullfile(resultsRoot, ...
+    [runName '_' char(datetime('now', 'Format', 'yyyy-MM-dd_HHmm'))]);
+
+if ~isfolder(runDir)
+    mkdir(runDir);
+end
+
+csvFile = fullfile(runDir, csvFile);
+plotDir = fullfile(runDir, plotDir);
+logFile = fullfile(runDir, logFile);
+
+diary off
+diary(logFile);    % record everything printed, including the table
+
+fprintf('Results for this run go to %s\n', runDir);
+
+tAll = tic;
 
 
 %% Parallel pool (started before any timing, so start-up isn't measured)
@@ -664,9 +704,14 @@ if makePlots || visualize
 
     end
 
-    fprintf('\nFigures saved to %s\n', fullfile(pwd, plotDir));
+    fprintf('\nFigures saved to %s\n', plotDir);
 
 end
+
+fprintf('\nTotal time: %.2f h. All results for this run are in %s\n', ...
+        toc(tAll)/3600, runDir);
+
+diary off
 
 
 %% Local functions
