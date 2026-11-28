@@ -34,10 +34,16 @@ clear; clc;
 % Each row of cases is [n, m, study]
 overlap = 0.25;
 cases = [
+   8, 8*overlap, 1
    16, 16*overlap, 1
    32, 32*overlap, 1
    64, 64*overlap, 1
    128, 128*overlap, 1
+   8, 2, 2
+   16, 2, 2
+   32, 2, 2
+   64, 2, 2
+   128, 2, 2
 ];
 
 x1 = 4;
@@ -55,7 +61,8 @@ cgMaxit     = 2000;       % iteration limit for cgs and the Schwarz iterations
 nRepeats    = 1;          % timed runs per method; the fastest is kept
 useParallel = true;       % start a parallel pool first, if the toolbox is installed
 quickTest   = false;      % true: run only the first case of each study
-saveCSV     = true;       % write the results to substructuring_results.csv
+saveCSV     = true;       % write the results table to csvFile
+csvFile     = 'mesh_refinement.csv';   % name of the CSV; may include a folder
 makePlots   = true;       % plot run time and error against n for each study
 visualize   = true;       % plot each method's solution with visualizeMySolution
 closePlots  = false;      % close each solution figure once it is saved
@@ -178,8 +185,12 @@ fprintf('\n');
 disp(results)
 
 if saveCSV
-    writetable(results, 'substructuring_results.csv');
-    fprintf('Results written to substructuring_results.csv\n');
+    csvFolder = fileparts(csvFile);
+    if ~isempty(csvFolder) && ~isfolder(csvFolder)
+        mkdir(csvFolder);
+    end
+    writetable(results, csvFile);
+    fprintf('Results written to %s\n', csvFile);
 end
 
 %% Plots, each saved to plotDir in every format in plotFormats
@@ -189,9 +200,10 @@ end
 
 % Summary: run time and error of each method against n, one row per study
 if makePlots
-    studyTitles = {sprintf('Refine h, overlap %g', overlap)};   % one entry per study number
-    xVar = {'n'};
-    xLab = {'n = 1/h'};
+    % One entry per study number in cases
+    studyTitles = {sprintf('Refine h, m = %gn', overlap), 'Refine h, m = 2'};
+    xVar = {'n', 'n'};
+    xLab = {'n = 1/h', 'n = 1/h'};
     lineColors = lines(4);   % cgs, then the three methods: each keeps its color in both panels
     studies = unique(results.study(~isnan(results.N)));
     figSum = figure('Name', 'T-shape study: run time and error');
