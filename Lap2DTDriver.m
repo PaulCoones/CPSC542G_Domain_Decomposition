@@ -65,8 +65,8 @@ saveCSV     = true;       % write the results table to csvFile
 csvFile     = 'mesh_refinement.csv';   % name of the CSV; may include a folder
 makePlots   = true;       % plot run time and error against n for each study
 visualize   = true;       % plot each method's solution with visualizeMySolution
-closePlots  = false;      % close each solution figure once it is saved
-plotDir     = 'Tshape_plots';   % folder the figures are saved in
+closePlots  = true;      % close each solution figure once it is saved
+plotDir     = 'mesh_refinement_plots';   % folder the figures are saved in
 plotFormats = {'png', 'fig'};   % file types each figure is saved as
 
 if quickTest
