@@ -45,13 +45,25 @@ cases = [
    8, 8*overlap, 1
    16, 16*overlap, 1
    32, 32*overlap, 1
+   64, 64*overlap, 1
+   128, 128*overlap, 1
+   256, 256*overlap, 1
+   512, 512*overlap, 1
+   1024, 1024*overlap, 1
+   2048, 2048*overlap, 1
    8, 2, 2
    16, 2, 2
    32, 2, 2
+   64, 2, 2
+   128, 2, 2
+   256, 2, 2
+   512, 2, 2
+   1024, 2, 2
+   2048, 2, 2
 ];
 
 % Num Parallel WOrkers
-nWorkers = 8;
+nWorkers = 2;
 
 x1 = 4;
 y1 = 2;
