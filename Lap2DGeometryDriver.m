@@ -44,10 +44,16 @@ geoms = {
     'L-shape',       4, 2, 2, 2, 0
     'T-shape',       4, 2, 2, 2, 1
     'Asymmetric T',  4, 2, 2, 2, 0.5
+<<<<<<< Updated upstream
     'Narrow T',      4, 2, 1, 2, 1.5
 };
 
 nList   = [32 64];   % grid resolutions run for every domain (h = 1/n)
+=======
+    'Narrow T',      4, 2, 1, 2, 1.5      % same bottom, interface half as long
+};
+nList   = [16 32 64 128 256 512 1028 2048];   % grid resolutions run for every domain (h = 1/n)
+>>>>>>> Stashed changes
 overlap = 0.25;      % width of the Schwarz overlap: m = overlap*n grid layers
 
 peak  = 1;
