@@ -3,11 +3,15 @@
 
 %{
     visualizeMySolution.m visualizes a supplied numerical solution
-    of a system assembled using Lap2DTshape.m. The supplied solution is
-    never overwritten. MATLAB's unpreconditioned conjugate gradient
-    method provides a numerical reference for the printed error
-    estimates, and a direct solve (A\b) provides the reference for the
-    difference plots.
+    of a system assembled using Lap2DTshape.m.
+
+    The supplied numerical solution is never overwritten.
+
+    A direct solve (A\b) provides the sole reference for all
+    error statistics and difference plots.
+
+    The driver may supply a previously computed direct reference
+    to avoid unnecessarily solving the system again.
 
     Six subplots are produced:
         1. Three-dimensional numerical solution surface.
@@ -18,145 +22,220 @@
         6. Two-dimensional absolute difference from the direct solve.
 
     Downsampling is used exclusively for visualization.
+
+    All figures are created invisibly and can be saved
+    without displaying any plot windows.
 %}
 
 function [fig,stats,uRef] = ...
     visualizeMySolution(u,A,b,I1,I2,Gamma,J1,J2, ...
-                             x1,y1,x2,y2,a,n,m,c,sourceFcn, ...
-                             maxPlotNodes,maxOverlapNodes,markerSize, ...
-                             refTol,refMaxIter)
+                        x1,y1,x2,y2,a,n,m,c,sourceFcn, ...
+                        maxPlotNodes,maxOverlapNodes,markerSize, ...
+                        refTol,refMaxIter,referenceCache)
+
 % Returns:
-%   fig, the figure handle
-%   stats, numerical residual, error, CG reference and direct solve measurements
-%   uRef, the reference solution computed by MATLAB's conjugate gradient
-%
-% Requires:
-%   u is a real finite numerical solution vector of length size(A,1)
-%   A,b,I1,I2,Gamma,J1,J2 are from the same Lap2DTshape discretization
-%   A is symmetric positive definite for the conjugate gradient method
-%   x1,y1,x2,y2,a,n,m,c,sourceFcn are the corresponding input parameters
-%   sourceFcn is defined on the domain including its exterior boundary
+%   fig: invisible figure handle
+%   stats: residual, error and direct reference statistics
+%   uRef: direct reference solution
 %
 % Optional inputs:
-%   maxPlotNodes (default 300), maxOverlapNodes (default 40),
-%   markerSize (default 20)
-%   refTol (default 1e-10), refMaxIter (default 20000)
+%   maxPlotNodes: default 300
+%   maxOverlapNodes: default 40
+%   markerSize: default 20
+%   refTol: default 1e-10, used to verify the direct residual
+%   refMaxIter: retained for compatibility, no longer used
+%
+%   referenceCache: optional structure containing
+%       uDirect: previously computed direct reference
+%       directSolveTime: runtime of the direct solve
+%
+% If referenceCache is not supplied, compute A\b once.
+
+
+% -----------------------------------
+% Default parameters
+% -----------------------------------
 
 if nargin < 18 || isempty(maxPlotNodes)
     maxPlotNodes = 300;
 end
+
 if nargin < 19 || isempty(maxOverlapNodes)
     maxOverlapNodes = 40;
 end
+
 if nargin < 20 || isempty(markerSize)
     markerSize = 20;
 end
+
 if nargin < 21 || isempty(refTol)
     refTol = 1e-10;
 end
-if nargin < 22 || isempty(refMaxIter)
-    refMaxIter = 20000;
+
+if nargin < 23 || isempty(referenceCache)
+    referenceCache = struct();
 end
+
+
+% -----------------------------------
+% Verify the input parameters
+% -----------------------------------
+
+assert(isstruct(referenceCache) && isscalar(referenceCache), ...
+    'referenceCache must be a scalar struct.');
 
 validateattributes(refTol,{'numeric'}, ...
     {'real','finite','scalar','positive','<',1});
-validateattributes(refMaxIter,{'numeric'}, ...
-    {'real','finite','scalar','positive','integer'});
 
-assert(isscalar(maxPlotNodes) && isfinite(maxPlotNodes) && maxPlotNodes > 0, ...
-    'maxPlotNodes must be positive and finite.');
-assert(isscalar(maxOverlapNodes) && isfinite(maxOverlapNodes) && maxOverlapNodes > 0, ...
-    'maxOverlapNodes must be positive and finite.');
-assert(isscalar(markerSize) && isfinite(markerSize) && markerSize > 0, ...
-    'markerSize must be positive and finite.');
+assert(isscalar(maxPlotNodes) && ...
+       isfinite(maxPlotNodes) && maxPlotNodes > 0, ...
+       'maxPlotNodes must be positive and finite.');
+
+assert(isscalar(maxOverlapNodes) && ...
+       isfinite(maxOverlapNodes) && maxOverlapNodes > 0, ...
+       'maxOverlapNodes must be positive and finite.');
+
+assert(isscalar(markerSize) && ...
+       isfinite(markerSize) && markerSize > 0, ...
+       'markerSize must be positive and finite.');
 
 % Verify dimensions and use column vectors.
 N = size(A,1);
+
 assert(size(A,2) == N && isvector(b) && numel(b) == N, ...
     'A and b have incompatible dimensions.');
-assert(isvector(u) && numel(u) == N && isreal(u) && all(isfinite(u(:))), ...
-    'u must be a real finite solution vector with N entries.');
+
+assert(isvector(u) && numel(u) == N && ...
+       isreal(u) && all(isfinite(u(:))), ...
+       'u must be a real finite solution vector with N entries.');
+
 u = u(:);
 b = b(:);
+
 assert(numel(I1) == (n*x1-1)*(n*y1-1) && ...
        numel(I2) == (n*x2-1)*(n*y2-1) && ...
        numel(Gamma) == n*x2-1 && ...
        numel(I1)+numel(I2)+numel(Gamma) == N, ...
        'The geometry and index sets do not match the system dimensions.');
 
+
 % -----------------------------------
-% Compute the reference solution and error
+% Obtain the direct reference solution
 % -----------------------------------
 
-% Compute the reference using unpreconditioned conjugate gradient.
-% Start from zero, independently of the supplied numerical solution.
-tRef = tic;
+% Reuse the direct solution from the driver when available.
 
-[uRef,refFlag,refRelRes,refIter] = ...
-    pcg(A,b,refTol,refMaxIter,[],[],zeros(N,1));
+if isfield(referenceCache,'uDirect')
 
-stats.referenceSolveTime = toc(tRef);
-stats.referenceFlag = refFlag;
-stats.referenceReportedRelResidual = refRelRes;
-stats.referenceIterations = refIter;
+    uRef = referenceCache.uDirect(:);
+
+    assert(numel(uRef) == N && ...
+           isreal(uRef) && all(isfinite(uRef)), ...
+           'Cached direct reference must match the current system.');
+
+    stats.directSolveTime = NaN;
+
+    if isfield(referenceCache,'directSolveTime')
+
+        stats.directSolveTime = referenceCache.directSolveTime;
+
+    end
+
+    stats.referenceDirectReused = true;
+
+else
+
+    % Compute the direct reference only when one is not supplied.
+    tDirect = tic;
+
+    uRef = A\b;
+
+    stats.directSolveTime = toc(tDirect);
+
+    stats.referenceDirectReused = false;
+
+end
+
+stats.referenceSolveTime = stats.directSolveTime;
 stats.referenceTolerance = refTol;
-stats.referenceMaxIter = refMaxIter;
+stats.referenceMethod = 'Direct solve (A\b)';
 
-% Define the signed error and its componentwise absolute value.
+
+% -----------------------------------
+% Compute the residual and error
+% -----------------------------------
+
+% All errors are measured against the direct solution.
 e = uRef-u;
+
 absError = abs(e);
+
 stats.numUnknowns = N;
 stats.numNonzeros = nnz(A);
 
-% Determine the residual of the supplied solution and the reference.
+% Determine the true residuals.
 stats.absResidual = norm(b-A*u,2);
+
 stats.referenceAbsResidual = norm(b-A*uRef,2);
+
 bNorm = norm(b,2);
 
 if bNorm > 0
+
     stats.relResidual = stats.absResidual/bNorm;
-    stats.referenceRelResidual = stats.referenceAbsResidual/bNorm;
+
+    stats.referenceRelResidual = ...
+        stats.referenceAbsResidual/bNorm;
+
 else
+
     stats.relResidual = NaN;
+
     stats.referenceRelResidual = NaN;
+
 end
 
-% Verify the true residual of the CG reference independently.
-% For a zero RHS, use an absolute stopping criterion.
+% Verify the direct reference independently.
 refScale = bNorm;
 
 if refScale == 0
     refScale = 1;
 end
 
-stats.referenceConverged = refFlag == 0 && ...
-    all(isfinite(uRef)) && ...
+stats.referenceConverged = all(isfinite(uRef)) && ...
     stats.referenceAbsResidual <= refTol*refScale;
 
 if ~stats.referenceConverged
+
     warning('visualizeMySolution:ReferenceNotConverged', ...
-        ['CG reference did not meet the requested convergence checks. ' ...
+        ['Direct reference did not meet the requested residual check. ' ...
          'Reported errors are differences from an approximate reference.']);
+
 end
 
-% All error statistics use the full vectors, not downsampled data.
+% All error statistics use the full vectors.
 stats.absError1 = norm(e,1);
 stats.absError2 = norm(e,2);
 stats.absErrorInf = norm(e,inf);
+
 stats.rmse = stats.absError2/sqrt(N);
 
 stats.relError2 = NaN;
 stats.relErrorInf = NaN;
 
 if norm(uRef,2) > 0
+
     stats.relError2 = stats.absError2/norm(uRef,2);
+
 end
 
 if norm(uRef,inf) > 0
+
     stats.relErrorInf = stats.absErrorInf/norm(uRef,inf);
+
 end
 
-% Determine the minimum and maximum values of the supplied solution.
+% Determine the minimum and maximum solution values.
 stats.minSolution = min([u;c]);
 stats.maxSolution = max([u;c]);
 
@@ -171,23 +250,10 @@ matrixInfo = whos('A');
 stats.matrixBytes = matrixInfo.bytes;
 stats.matrixMB = matrixInfo.bytes/1e6;
 
+% Use the same direct reference for the difference plots.
+absDirectError = absError;
 
-% -----------------------------------
-% Compute the direct solve for the difference plots
-% -----------------------------------
-
-% Solve the system with a sparse direct factorization. Subplots 3 and 6
-% show the difference from this solve; the error statistics above, and
-% their printout, keep the CG reference.
-tDirect = tic;
-
-uDirect = A\b;
-
-stats.directSolveTime = toc(tDirect);
-
-% Determine the componentwise absolute difference from the direct solve.
-absDirectError = abs(uDirect-u);
-stats.directAbsErrorInf = max(absDirectError);
+stats.directAbsErrorInf = stats.absErrorInf;
 
 
 % -----------------------------------
@@ -196,25 +262,24 @@ stats.directAbsErrorInf = max(absDirectError);
 
 h = 1/n;
 
-% Determine the number of intervals in each dimension.
+% Number of intervals in each dimension.
 nx1 = n*x1;
 ny1 = n*y1;
 nx2 = n*x2;
 ny2 = n*y2;
 na = n*a;
 
-% Determine the dimensions of the minimal bounding rectangle.
+% Dimensions of the minimal bounding rectangle.
 nx = nx1;
 ny = ny1+ny2;
 
-% Determine the number of interior nodes in each dimension.
+% Number of interior nodes.
 Nx1 = nx1-1;
 Ny1 = ny1-1;
 Nx2 = nx2-1;
 Ny2 = ny2-1;
 
-% Construct coordinate vectors for the bounding rectangle,
-% including the exterior boundary nodes.
+% Coordinate vectors including the exterior boundary.
 x = (0:nx)*h;
 y = (0:ny)*h;
 
@@ -223,57 +288,46 @@ y = (0:ny)*h;
 % Recover the physical solution
 % -----------------------------------
 
-% Allocate a matrix for the physical solution.
-% NaN denotes a gridpoint outside the computational domain,
-% which MATLAB will omit from the resulting surface plots.
+% NaN denotes a gridpoint outside the computational domain.
 U = NaN(ny+1,nx+1);
 
-% Initialize the gridpoints belonging to each rectangular
-% subdomain to the constant exterior boundary value c.
+% Initialize the rectangular subdomains to the Dirichlet value.
 U(1:ny1+1,1:nx1+1) = c;
 
 U(ny1+1:ny+1,na+1:na+nx2+1) = c;
 
-% Recover the solution over the interior of subdomain 1.
-% Recall that unknowns are numbered from left to right,
-% and from bottom to top within each subdomain.
+% Recover the interior solution in subdomain 1.
 U(2:ny1,2:nx1) = ...
     reshape(u(I1),Nx1,Ny1).';
 
-% Recover the solution over the interior of subdomain 2.
-% Account for the horizontal offset na and vertical offset ny1.
+% Recover the interior solution in subdomain 2.
 U(ny1+2:ny,na+2:na+nx2) = ...
     reshape(u(I2),Nx2,Ny2).';
 
-% Recover the solution along the shared interface Gamma.
-U(ny1+1,na+2:na+nx2) = reshape(u(Gamma),1,[]);
+% Recover the solution along the interface.
+U(ny1+1,na+2:na+nx2) = ...
+    reshape(u(Gamma),1,[]);
 
 
 % -----------------------------------
 % Determine the overlapping subdomains
 % -----------------------------------
 
-% Determine which overlapping subdomain each unknown belongs to.
-%
-% membership(k) = 1 if k belongs exclusively to J1.
-% membership(k) = 2 if k belongs exclusively to J2.
-% membership(k) = 3 if k belongs to both J1 and J2.
-%
-% Use uint8 rather than double to reduce storage requirements.
+% membership(k) = 1: exclusively in J1
+% membership(k) = 2: exclusively in J2
+% membership(k) = 3: belongs to both J1 and J2
+
 membership = zeros(size(u),'uint8');
 
 membership(J1) = 1;
+
 membership(J2) = membership(J2)+uint8(2);
 
-% Record the number of shared unknowns.
 stats.numShared = nnz(membership == 3);
 
-% Determine the requested additional physical overlap per side.
 stats.overlapWidth = m*h;
 
-% Map the subdomain memberships onto the physical grid.
-% A value of 0 denotes a boundary node or a node outside
-% the computational domain.
+% Map the memberships onto the physical grid.
 M = zeros(size(U),'uint8');
 
 M(2:ny1,2:nx1) = ...
@@ -282,43 +336,49 @@ M(2:ny1,2:nx1) = ...
 M(ny1+2:ny,na+2:na+nx2) = ...
     reshape(membership(I2),Nx2,Ny2).';
 
-M(ny1+1,na+2:na+nx2) = reshape(membership(Gamma),1,[]);
+M(ny1+1,na+2:na+nx2) = ...
+    reshape(membership(Gamma),1,[]);
 
 
 % -----------------------------------
 % Downsample the numerical solution
 % -----------------------------------
 
-% Determine the downsampling stride.
 stride = max(1,ceil(max(size(U))/maxPlotNodes));
 
-% Explicitly retain the exterior boundaries and interface
-% coordinates so that downsampling preserves the geometry.
+% Retain exterior boundaries and the original interface.
 ix = unique([1:stride:nx+1, ...
              1,na+1,na+nx2+1,nx+1]);
 
 iy = unique([1:stride:ny+1, ...
              1,ny1+1,ny+1]);
 
-% Construct the downsampled coordinate vectors and solution.
 xPlot = x(ix);
+
 yPlot = y(iy);
 
 UPlot = U(iy,ix);
 
-% Map the absolute difference from the direct solve onto the same
-% physical grid. Both the supplied solution and the direct solve use the
-% same Dirichlet boundary value, so the difference at exterior boundary
-% nodes is zero.
+
+% -----------------------------------
+% Recover the physical error
+% -----------------------------------
+
+% The numerical and direct solutions have the same
+% Dirichlet boundary value, so the boundary error is zero.
+
 E = NaN(size(U));
+
 E(~isnan(U)) = 0;
 
-E(2:ny1,2:nx1) = reshape(absDirectError(I1),Nx1,Ny1).';
+E(2:ny1,2:nx1) = ...
+    reshape(absDirectError(I1),Nx1,Ny1).';
 
 E(ny1+2:ny,na+2:na+nx2) = ...
     reshape(absDirectError(I2),Nx2,Ny2).';
 
-E(ny1+1,na+2:na+nx2) = reshape(absDirectError(Gamma),1,[]);
+E(ny1+1,na+2:na+nx2) = ...
+    reshape(absDirectError(Gamma),1,[]);
 
 EPlot = E(iy,ix);
 
@@ -329,33 +389,31 @@ clear E
 % Downsample the overlapping subdomains
 % -----------------------------------
 
-% Downsample more aggressively than the numerical solution
-% so that individual gridpoints remain distinguishable.
 overlapStride = ...
     max(1,ceil(max(size(M))/maxOverlapNodes));
 
-% Retain the horizontal extent of the physical domain.
+% Retain the horizontal extent of the domain.
 ixOverlap = unique([1:overlapStride:nx+1, ...
                     1,na+1,na+2,na+nx2, ...
                     na+nx2+1,nx+1]);
 
-% Retain the original interface and the outermost rows of
-% the overlapping region, ensuring that small degrees of
-% overlap are not missed during downsampling.
+% Retain the original interface and the outermost
+% rows of the overlapping region.
 m1 = min(m,Ny1);
+
 m2 = min(m,Ny2);
 
 iyOverlap = unique([1:overlapStride:ny+1, ...
                     1,ny1+1-m1,ny1+1, ...
                     ny1+1+m2,ny+1]);
 
-% Construct the downsampled membership matrix.
 xOverlap = x(ixOverlap);
+
 yOverlap = y(iyOverlap);
 
 MOverlap = M(iyOverlap,ixOverlap);
 
-% Record information regarding the downsampling.
+% Record the downsampling information.
 stats.originalGridSize = size(U);
 stats.solutionPlotSize = size(UPlot);
 stats.overlapPlotSize = size(MOverlap);
@@ -368,41 +426,25 @@ stats.overlapStride = overlapStride;
 % Evaluate the source function
 % -----------------------------------
 
-% Construct the downsampled coordinate matrices.
 [XPlot,YPlot] = meshgrid(xPlot,yPlot);
 
-% Allocate a matrix for the source function.
-% NaN denotes a gridpoint outside the computational domain.
 FPlot = NaN(size(UPlot));
 
-% Determine which gridpoints belong to the physical domain,
-% including the exterior boundary nodes.
 domainMask = ~isnan(UPlot);
 
-% Evaluate the source function over the physical domain.
-% Use arrayfun so that sourceFcn need not be vectorized.
-%
-% Note that we evaluate sourceFcn directly rather than
-% extracting the values from b, as b may additionally contain
-% contributions from the exterior Dirichlet BCs.
+% Evaluate the source function directly, as b may also
+% contain contributions from exterior Dirichlet BCs.
 FPlot(domainMask) = arrayfun(sourceFcn, ...
     XPlot(domainMask),YPlot(domainMask));
 
-% Determine the minimum and maximum sampled source values.
 stats.minSource = min(FPlot(domainMask));
 stats.maxSource = max(FPlot(domainMask));
 
-% Determine the maximum absolute sampled source value.
-% This is used to construct symmetric color limits about zero.
 maxSource = max(abs(FPlot(domainMask)));
 
 stats.maxAbsSource = maxSource;
 
 % Construct a diverging blue-white-red colormap.
-%
-% Negative source values are represented in blue.
-% Zero source values are represented in white.
-% Positive source values are represented in red.
 sourceColors = [0.10,0.30,0.85;
                 1.00,1.00,1.00;
                 0.85,0.10,0.10];
@@ -412,7 +454,7 @@ sourceMap = interp1([-1,0,1],sourceColors, ...
 
 
 % -----------------------------------
-% Determine the type of domain
+% Determine the domain type
 % -----------------------------------
 
 if x2 == x1
@@ -445,7 +487,6 @@ stats.domainType = domainType;
 % -----------------------------------
 
 % Colors for the overlapping subdomains.
-% Slightly brighter colors improve visibility on dark backgrounds.
 blue   = [0.30,0.60,0.90];
 green  = [0.30,0.70,0.45];
 purple = [0.75,0.45,0.90];
@@ -457,256 +498,280 @@ boundaryX = [0,x1,x1,a+x2,a+x2,a,a,0,0];
 
 boundaryY = [0,0,y1,y1,y1+y2,y1+y2,y1,y1,0];
 
-% Construct a larger figure to improve subplot visibility.
-% The figure is drawn without opening a window; save it with
-% exportgraphics or savefig. The CreateFcn makes a saved .fig file
-% visible again when it is opened later.
-fig = figure('Position',[50,50,1700,950],'Visible','off', ...
-    'CreateFcn','set(gcbo,''Visible'',''on'')');
+% Create an invisible figure.
+% No CreateFcn callback is used to change its visibility.
+
+fig = figure( ...
+    'Position',[50,50,1700,950], ...
+    'Visible','off', ...
+    'Name','Numerical Solution');
 
 
 % -----------------------------------
 % Plot 1: Three-dimensional solution
 % -----------------------------------
 
-subplot(2,3,1);
+ax1 = subplot(2,3,1,'Parent',fig);
 
-surf(xPlot,yPlot,UPlot,'EdgeColor','none');
+surf(ax1,xPlot,yPlot,UPlot,'EdgeColor','none');
 
-shading interp;
+shading(ax1,'interp');
 
-xlabel('x');
-ylabel('y');
-zlabel('u(x,y)');
+xlabel(ax1,'x');
+ylabel(ax1,'y');
+zlabel(ax1,'u(x,y)');
 
-title('Supplied Numerical Solution');
+title(ax1,'Supplied Numerical Solution');
 
-colormap(gca,parula);
+colormap(ax1,parula);
 
-cb = colorbar;
+cb = colorbar(ax1);
+
 cb.Label.String = 'u(x,y)';
 
-axis tight;
-view(45,35);
+axis(ax1,'tight');
 
-% Use the full numerical solution to determine the color limits.
+view(ax1,45,35);
+
+% Use the full numerical solution for the color limits.
 if stats.minSolution < stats.maxSolution
-    clim([stats.minSolution,stats.maxSolution]);
+
+    clim(ax1,[stats.minSolution,stats.maxSolution]);
+
 end
 
-set(gca,'FontSize',11);
+set(ax1,'FontSize',11);
 
 
 % -----------------------------------
 % Plot 2: Two-dimensional heatmap
 % -----------------------------------
 
-subplot(2,3,2);
+ax2 = subplot(2,3,2,'Parent',fig);
 
-surf(xPlot,yPlot,UPlot,'EdgeColor','none');
+surf(ax2,xPlot,yPlot,UPlot,'EdgeColor','none');
 
-shading interp;
+shading(ax2,'interp');
 
-view(2);
-axis equal tight;
+view(ax2,2);
 
-xlabel('x');
-ylabel('y');
+axis(ax2,'equal');
+axis(ax2,'tight');
 
-title('Solution Heatmap');
+xlabel(ax2,'x');
+ylabel(ax2,'y');
 
-colormap(gca,parula);
+title(ax2,'Solution Heatmap');
 
-cb = colorbar;
+colormap(ax2,parula);
+
+cb = colorbar(ax2);
+
 cb.Label.String = 'u(x,y)';
 
-% Use the same color limits as the three-dimensional surface.
 if stats.minSolution < stats.maxSolution
-    clim([stats.minSolution,stats.maxSolution]);
+
+    clim(ax2,[stats.minSolution,stats.maxSolution]);
+
 end
 
-set(gca,'FontSize',11);
+set(ax2,'FontSize',11);
 
 
 % -----------------------------------
-% Plot 3: Three-dimensional absolute difference from the direct solve
+% Plot 3: Three-dimensional absolute
+% difference from the direct solve
 % -----------------------------------
 
-subplot(2,3,3);
+ax3 = subplot(2,3,3,'Parent',fig);
 
-surf(xPlot,yPlot,EPlot,'EdgeColor','none');
+surf(ax3,xPlot,yPlot,EPlot,'EdgeColor','none');
 
-shading interp;
+shading(ax3,'interp');
 
-xlabel('x');
-ylabel('y');
-zlabel('|u_{direct}-u|');
+xlabel(ax3,'x');
+ylabel(ax3,'y');
+zlabel(ax3,'|u_{direct}-u|');
 
-title('Absolute Difference from Direct Solve (Surface)');
+title(ax3,'Absolute Difference from Direct Solve (Surface)');
 
-colormap(gca,hot(256));
+colormap(ax3,hot(256));
 
-cb = colorbar;
+cb = colorbar(ax3);
+
 cb.Label.String = '|u_{direct}-u|';
 
-axis tight;
-view(45,35);
+axis(ax3,'tight');
+
+view(ax3,45,35);
 
 if stats.directAbsErrorInf > 0
-    clim([0,stats.directAbsErrorInf]);
+
+    clim(ax3,[0,stats.directAbsErrorInf]);
+
 end
 
-set(gca,'FontSize',11);
+set(ax3,'FontSize',11);
 
 
 % -----------------------------------
 % Plot 4: Overlapping subdomains
 % -----------------------------------
 
-subplot(2,3,4);
+ax4 = subplot(2,3,4,'Parent',fig);
 
-hold on;
+hold(ax4,'on');
 
-% Plot the downsampled unknowns according to their
-% subdomain membership.
-%
-% The reduced plotting resolution and increased marker size
-% allow individual gridpoints to remain distinguishable.
+% Plot the downsampled unknowns according to membership.
 for k = 1:3
 
-    % Determine the physical grid indices belonging
-    % to the current membership category.
     [j,i] = find(MOverlap == k);
 
-    scatter(xOverlap(i),yOverlap(j), ...
+    scatter(ax4,xOverlap(i),yOverlap(j), ...
         markerSize,colors(k,:),'filled');
 
 end
 
-% Plot the exterior boundary of the physical domain.
-plot(boundaryX,boundaryY, ...
+% Exterior boundary.
+plot(ax4,boundaryX,boundaryY, ...
     'Color',[0.65,0.65,0.65], ...
     'LineWidth',1.5, ...
     'HandleVisibility','off');
 
-% Plot the original interface Gamma.
-plot([a,a+x2],[y1,y1],'--', ...
+% Original interface Gamma.
+plot(ax4,[a,a+x2],[y1,y1],'--', ...
     'Color',[0.65,0.65,0.65], ...
     'LineWidth',1, ...
     'HandleVisibility','off');
 
-axis equal tight;
-box on;
+axis(ax4,'equal');
+axis(ax4,'tight');
 
-xlabel('x');
-ylabel('y');
+box(ax4,'on');
 
-title(sprintf('Overlapping Subdomains (m = %d)',m));
+xlabel(ax4,'x');
+ylabel(ax4,'y');
 
-legend('Subdomain 1','Subdomain 2','Overlap', ...
+title(ax4,sprintf('Overlapping Subdomains (m = %d)',m));
+
+legend(ax4,'Subdomain 1','Subdomain 2','Overlap', ...
     'Location','southoutside');
 
-set(gca,'FontSize',11);
+set(ax4,'FontSize',11);
 
 
 % -----------------------------------
 % Plot 5: Source function heatmap
 % -----------------------------------
 
-subplot(2,3,5);
+ax5 = subplot(2,3,5,'Parent',fig);
 
-% Plot the source function over the physical domain.
-surf(xPlot,yPlot,FPlot,'EdgeColor','none');
+surf(ax5,xPlot,yPlot,FPlot,'EdgeColor','none');
 
-shading interp;
+shading(ax5,'interp');
 
-view(2);
-axis equal tight;
+view(ax5,2);
 
-xlabel('x');
-ylabel('y');
+axis(ax5,'equal');
+axis(ax5,'tight');
 
-title('Source Function f(x,y)');
+xlabel(ax5,'x');
+ylabel(ax5,'y');
 
-% Apply the blue-white-red diverging colormap exclusively
-% to the source function subplot.
-colormap(gca,sourceMap);
+title(ax5,'Source Function f(x,y)');
 
-cb = colorbar;
+colormap(ax5,sourceMap);
+
+cb = colorbar(ax5);
+
 cb.Label.String = 'f(x,y)';
 
 % Use symmetric color limits about zero.
-% This ensures that positive and negative source values
-% of equal magnitude have equal color intensity.
 if maxSource > 0
-    clim([-maxSource,maxSource]);
+
+    clim(ax5,[-maxSource,maxSource]);
+
 else
-    clim([-1,1]);
+
+    clim(ax5,[-1,1]);
+
 end
 
-hold on;
+hold(ax5,'on');
 
-% Determine the vertical position of the boundary and
-% interface lines so that they appear above the surface.
+% Place the exterior boundary and interface above the surface.
 zOverlay = stats.maxSource+1e-6*max(1,maxSource);
 
-% Plot the exterior boundary of the physical domain.
-plot3(boundaryX,boundaryY, ...
+plot3(ax5,boundaryX,boundaryY, ...
     zOverlay*ones(size(boundaryX)), ...
     'Color',[0.65,0.65,0.65], ...
     'LineWidth',1.5, ...
     'HandleVisibility','off');
 
-% Plot the original interface Gamma.
-plot3([a,a+x2],[y1,y1], ...
+plot3(ax5,[a,a+x2],[y1,y1], ...
     [zOverlay,zOverlay],'--', ...
     'Color',[0.5,0.5,0.5], ...
     'LineWidth',1, ...
     'HandleVisibility','off');
 
-axis equal tight;
-box on;
+axis(ax5,'equal');
+axis(ax5,'tight');
 
-set(gca,'FontSize',11);
+box(ax5,'on');
+
+set(ax5,'FontSize',11);
 
 
 % -----------------------------------
-% Plot 6: Two-dimensional absolute difference from the direct solve
+% Plot 6: Two-dimensional absolute
+% difference from the direct solve
 % -----------------------------------
 
-subplot(2,3,6);
+ax6 = subplot(2,3,6,'Parent',fig);
 
-surf(xPlot,yPlot,EPlot,'EdgeColor','none');
+surf(ax6,xPlot,yPlot,EPlot,'EdgeColor','none');
 
-shading interp;
+shading(ax6,'interp');
 
-view(2);
-axis equal tight;
+view(ax6,2);
 
-xlabel('x');
-ylabel('y');
+axis(ax6,'equal');
+axis(ax6,'tight');
 
-title('Absolute Difference from Direct Solve (Heatmap)');
+xlabel(ax6,'x');
+ylabel(ax6,'y');
 
-colormap(gca,hot(256));
+title(ax6,'Absolute Difference from Direct Solve (Heatmap)');
 
-cb = colorbar;
+colormap(ax6,hot(256));
+
+cb = colorbar(ax6);
+
 cb.Label.String = '|u_{direct}-u|';
 
 if stats.directAbsErrorInf > 0
-    clim([0,stats.directAbsErrorInf]);
+
+    clim(ax6,[0,stats.directAbsErrorInf]);
+
 end
 
-set(gca,'FontSize',11);
+set(ax6,'FontSize',11);
 
 
 % -----------------------------------
 % Overall figure title
 % -----------------------------------
 
-sgtitle(sprintf('%s: Numerical Solution and Direct Solve Difference (N = %d)', ...
+sgtitle(fig,sprintf( ...
+    '%s: Numerical Solution and Direct Solve Difference (N = %d)', ...
     domainType,stats.numUnknowns), ...
     'FontSize',16,'FontWeight','bold');
+
+% Ensure that the figure remains invisible.
+set(fig,'Visible','off');
+
+% Render graphics without opening a plot window.
+drawnow;
 
 
 % -----------------------------------
@@ -714,80 +779,147 @@ sgtitle(sprintf('%s: Numerical Solution and Direct Solve Difference (N = %d)', .
 % -----------------------------------
 
 fprintf('\n%s\n',domainType);
+
 fprintf('----------------------------------------\n');
 
 fprintf('Mesh resolution:          %d\n',n);
+
 fprintf('Mesh spacing:             %.6e\n',h);
+
 fprintf('Number of unknowns:       %d\n',stats.numUnknowns);
+
 fprintf('Number of nonzeros:       %d\n',stats.numNonzeros);
+
 fprintf('Matrix storage:           %.4f MB\n',stats.matrixMB);
 
 
+% -----------------------------------
+% Solver information
+% -----------------------------------
+
 fprintf('\nSolver Information\n');
+
 fprintf('----------------------------------------\n');
 
 fprintf('Reference solve time:      %.6f seconds\n', ...
     stats.referenceSolveTime);
 
-fprintf('Reference CG iterations:   %d\n', ...
-    stats.referenceIterations);
+if stats.referenceDirectReused
 
-fprintf('Reference CG flag:         %d\n', ...
-    stats.referenceFlag);
+    fprintf('Direct reference reused from this case.\n');
 
-fprintf('Reference CG tolerance:    %.6e\n', ...
+end
+
+fprintf('Direct reference tolerance: %.6e\n', ...
     stats.referenceTolerance);
 
 fprintf('Reference rel. residual:   %.6e\n', ...
     stats.referenceRelResidual);
 
-fprintf('Reference converged:       %d\n', ...
+fprintf('Reference residual check:  %d\n', ...
     stats.referenceConverged);
 
-fprintf('Absolute residual:        %.6e\n',stats.absResidual);
-fprintf('Relative residual:        %.6e\n',stats.relResidual);
+fprintf('Absolute residual:         %.6e\n', ...
+    stats.absResidual);
 
-fprintf('Minimum solution value:   %.6e\n',stats.minSolution);
-fprintf('Maximum solution value:   %.6e\n',stats.maxSolution);
+fprintf('Relative residual:         %.6e\n', ...
+    stats.relResidual);
+
+fprintf('Minimum solution value:    %.6e\n', ...
+    stats.minSolution);
+
+fprintf('Maximum solution value:    %.6e\n', ...
+    stats.maxSolution);
 
 
-fprintf('\nError Estimates (reference: MATLAB conjugate gradient)\n');
+% -----------------------------------
+% Error estimates relative to A\b
+% -----------------------------------
+
+fprintf('\nError Estimates (reference: direct solve)\n');
+
 fprintf('----------------------------------------\n');
 
-fprintf('Reference abs. residual:  %.6e\n',stats.referenceAbsResidual);
-fprintf('Absolute 1-norm error:     %.6e\n',stats.absError1);
-fprintf('Absolute 2-norm error:     %.6e\n',stats.absError2);
-fprintf('Absolute inf-norm error:   %.6e\n',stats.absErrorInf);
-fprintf('Relative 2-norm error:     %.6e\n',stats.relError2);
-fprintf('Relative inf-norm error:   %.6e\n',stats.relErrorInf);
-fprintf('RMSE:                      %.6e\n',stats.rmse);
+fprintf('Reference abs. residual:   %.6e\n', ...
+    stats.referenceAbsResidual);
 
+fprintf('Absolute 1-norm error:     %.6e\n', ...
+    stats.absError1);
+
+fprintf('Absolute 2-norm error:     %.6e\n', ...
+    stats.absError2);
+
+fprintf('Absolute inf-norm error:   %.6e\n', ...
+    stats.absErrorInf);
+
+fprintf('Relative 2-norm error:     %.6e\n', ...
+    stats.relError2);
+
+fprintf('Relative inf-norm error:   %.6e\n', ...
+    stats.relErrorInf);
+
+fprintf('RMSE:                      %.6e\n', ...
+    stats.rmse);
+
+
+% -----------------------------------
+% Subdomain information
+% -----------------------------------
 
 fprintf('\nSubdomain Information\n');
+
 fprintf('----------------------------------------\n');
 
-fprintf('Subdomain 1 unknowns:     %d\n',stats.numJ1);
-fprintf('Subdomain 2 unknowns:     %d\n',stats.numJ2);
-fprintf('Interface unknowns:       %d\n',stats.numGamma);
-fprintf('Shared unknowns:          %d\n',stats.numShared);
-fprintf('Additional overlap:       %d layers\n',m);
-fprintf('Requested overlap width:  %.6f\n',stats.overlapWidth);
+fprintf('Subdomain 1 unknowns:      %d\n', ...
+    stats.numJ1);
 
+fprintf('Subdomain 2 unknowns:      %d\n', ...
+    stats.numJ2);
+
+fprintf('Interface unknowns:        %d\n', ...
+    stats.numGamma);
+
+fprintf('Shared unknowns:           %d\n', ...
+    stats.numShared);
+
+fprintf('Additional overlap:        %d layers\n',m);
+
+fprintf('Requested overlap width:   %.6f\n', ...
+    stats.overlapWidth);
+
+
+% -----------------------------------
+% Source function information
+% -----------------------------------
 
 fprintf('\nSource Function Information (Sampled)\n');
+
 fprintf('----------------------------------------\n');
 
-fprintf('Minimum source value:     %.6e\n',stats.minSource);
-fprintf('Maximum source value:     %.6e\n',stats.maxSource);
-fprintf('Maximum absolute source:  %.6e\n',stats.maxAbsSource);
+fprintf('Minimum source value:      %.6e\n', ...
+    stats.minSource);
 
+fprintf('Maximum source value:      %.6e\n', ...
+    stats.maxSource);
+
+fprintf('Maximum absolute source:   %.6e\n', ...
+    stats.maxAbsSource);
+
+
+% -----------------------------------
+% Visualization information
+% -----------------------------------
 
 fprintf('\nVisualization Information\n');
+
 fprintf('----------------------------------------\n');
 
-fprintf('Original grid dimensions: %d x %d\n',size(U));
-fprintf('Solution plotting grid:   %d x %d\n',size(UPlot));
-fprintf('Overlap plotting grid:    %d x %d\n',size(MOverlap));
-fprintf('Source plotting grid:     %d x %d\n',size(FPlot));
+fprintf('Original grid dimensions:  %d x %d\n',size(U));
+
+fprintf('Solution plotting grid:    %d x %d\n',size(UPlot));
+
+fprintf('Overlap plotting grid:     %d x %d\n',size(MOverlap));
+
+fprintf('Source plotting grid:      %d x %d\n',size(FPlot));
 
 end
