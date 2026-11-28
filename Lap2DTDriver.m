@@ -138,7 +138,10 @@ for t = 1:nCases
         res(t, 4:5) = [N, NC];
 
         % Reference: cgs on the whole system
-        [out, tRef] = timeRuns(@() cgs(A, b, cgTol, cgMaxit), 2, nRepeats);
+        opts.type = 'ict';
+        opts.droptol = 1e-3;
+        L = ichol(A, opts);
+        [out, tRef] = timeRuns(@() pcg(A, b, cgTol, cgMaxit, L, L'), 2, nRepeats);
         uRef = out{1};
         nRef = norm(uRef);
         res(t, 6) = tRef;

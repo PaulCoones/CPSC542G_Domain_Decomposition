@@ -458,7 +458,11 @@ boundaryX = [0,x1,x1,a+x2,a+x2,a,a,0,0];
 boundaryY = [0,0,y1,y1,y1+y2,y1+y2,y1,y1,0];
 
 % Construct a larger figure to improve subplot visibility.
-fig = figure('Position',[50,50,1700,950]);
+% The figure is drawn without opening a window; save it with
+% exportgraphics or savefig. The CreateFcn makes a saved .fig file
+% visible again when it is opened later.
+fig = figure('Position',[50,50,1700,950],'Visible','off', ...
+    'CreateFcn','set(gcbo,''Visible'',''on'')');
 
 
 % -----------------------------------
