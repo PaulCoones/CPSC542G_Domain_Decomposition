@@ -8,13 +8,21 @@
 % Lap2DTshape as the grid is refined, with the width of the Schwarz overlap
 % fixed (m = overlap*n grid layers). After the runs it plots each method's
 % solution with visualizeMySolution and saves the figures to plotDir.
+% Each run gets its own folder, by default in your MATLAB Drive, holding
+% the CSV, the plots and a log of everything printed (including the
+% tables). MATLAB Connector uploads them as they are written, so they can
+% be viewed in MATLAB Drive online; share the parent folder once and
+% others see every run.
 %
 % For each test case it reports:
 %   n (h = 1/n), the overlap m in grid layers, the number of unknowns N
 %   and the number of interface unknowns NC,
-%   the run time of the reference solve, cgs on the whole system,
-%   the error of each method relative to the reference,
-%   err = ||u - uRef|| / ||uRef||, and its run time (the fastest of
+%   the run time of a direct solve of the whole system (A\b), which is
+%   also the reference for every error,
+%   the error and run time of pcg on the whole system (with an incomplete
+%   Cholesky preconditioner), for comparison,
+%   the error of each method relative to the direct solve,
+%   err = ||u - A\b|| / ||A\b||, and its run time (the fastest of
 %   nRepeats runs).
 %
 % Requires on the MATLAB path:
@@ -37,14 +45,13 @@ cases = [
    8, 8*overlap, 1
    16, 16*overlap, 1
    32, 32*overlap, 1
-   64, 64*overlap, 1
-   128, 128*overlap, 1
    8, 2, 2
    16, 2, 2
    32, 2, 2
-   64, 2, 2
-   128, 2, 2
 ];
+
+% Num Parallel WOrkers
+nWorkers = 8;
 
 x1 = 4;
 y1 = 2;
@@ -56,8 +63,8 @@ peak = 1;
 width = 1;
 sourceFcn   = GaussSource(x1/2, y1, peak, width);   % any vectorized source term
 c           = 1;          % Dirichlet value on the outer boundary
-cgTol       = 1e-10;      % tolerance for cgs and the Schwarz iterations
-cgMaxit     = 2000;       % iteration limit for cgs and the Schwarz iterations
+cgTol       = 1e-10;      % tolerance for pcg and the Schwarz iterations
+cgMaxit     = 2000;       % iteration limit for pcg and the Schwarz iterations
 nRepeats    = 1;          % timed runs per method; the fastest is kept
 useParallel = true;       % start a parallel pool first, if the toolbox is installed
 quickTest   = false;      % true: run only the first case of each study
@@ -68,14 +75,38 @@ visualize   = true;       % plot each method's solution with visualizeMySolution
 closePlots  = true;      % close each solution figure once it is saved
 plotDir     = 'mesh_refinement_plots';   % folder the figures are saved in
 plotFormats = {'png', 'fig'};   % file types each figure is saved as
+resultsRoot = '';         % folder for each run's results; '' = 'DD results' in your MATLAB Drive
+logFile     = 'mesh_refinement_log.txt';   % everything printed in the Command Window
 
 if quickTest
     [~, firstRows] = unique(cases(:, 3), 'first');
     cases = cases(firstRows, :);
 end
 
+%% Output folder: one per run, inside MATLAB Drive unless resultsRoot says otherwise
+if isempty(resultsRoot)
+    try
+        resultsRoot = fullfile(matlabdrive, 'DD results');   % needs MATLAB Connector running
+    catch
+        warning(['MATLAB Drive not found (install and start MATLAB Connector); ' ...
+                 'saving results under %s.'], pwd);
+        resultsRoot = pwd;
+    end
+end
+[~, runName] = fileparts(csvFile);
+runDir = fullfile(resultsRoot, [runName '_' char(datetime('now', 'Format', 'yyyy-MM-dd_HHmm'))]);
+if ~isfolder(runDir)
+    mkdir(runDir);
+end
+csvFile = fullfile(runDir, csvFile);
+plotDir = fullfile(runDir, plotDir);
+logFile = fullfile(runDir, logFile);
+
+diary off
+diary(logFile);                     % record everything printed, including the tables
+fprintf('Results for this run go to %s\n', runDir);
+
 %% Parallel pool (started before any timing, so start-up isn't measured)
-nWorkers = 0;
 if useParallel && ~isempty(ver('parallel'))
     pool = gcp('nocreate');
     if isempty(pool)
@@ -87,15 +118,17 @@ fprintf('Parallel workers: %d (0 means the parfor loops run serially)\n', nWorke
 
 %% Warm-up: the first call of each code path is slower (compilation, worker set-up)
 [A0, b0, I10, I20, Gamma0, J10, J20] = Lap2DTshape(4, 2, 2, 2, 1, 2, sourceFcn, c, 1);
-[~, ~] = cgs(A0, b0, cgTol, cgMaxit);
+x0 = A0 \ b0; %#ok<NASGU>
+L0 = ichol(A0, struct('type', 'ict', 'droptol', 1e-3));
+[~, ~] = pcg(A0, b0, cgTol, cgMaxit, L0, L0');
 Substructuring(A0, b0, {I10, I20}, Gamma0, false);
 multSchwarz(A0, b0, {J10, J20}, cgTol, cgMaxit, zeros(size(b0)));
 addSchwarz(A0, b0, {J10, J20}, cgTol, cgMaxit, zeros(size(b0)), 0.5);
-clear A0 b0 I10 I20 Gamma0 J10 J20
+clear A0 b0 x0 L0 I10 I20 Gamma0 J10 J20
 
 %% Run the study
 nCases   = size(cases, 1);
-colNames = {'n', 'm', 'h', 'N', 'NC', 'time_ref', ...
+colNames = {'n', 'm', 'h', 'N', 'NC', 'time_direct', 'err_pcg', 'time_pcg', ...
             'err_Substructuring', 'time_Substructuring', ...
             'err_multSchwarz', 'time_multSchwarz', ...
             'err_addSchwarz', 'time_addSchwarz'};
@@ -105,12 +138,17 @@ methodTags   = {'Substructuring', 'multSchwarz', 'addSchwarz'};   % as in colNam
 methodLabels = {'Substructuring', 'Multiplicative Schwarz', 'Additive Schwarz'};
 uAll = cell(nCases, numel(methodTags));   % each method's solution, kept for the plots
 
-fprintf('\nerr = ||u - cgs(A, b)|| / ||cgs(A, b)||; times in seconds, fastest of %d runs\n\n', nRepeats);
-fprintf('%5s %5s %9s %9s %6s | %9s | %9s %9s | %9s %9s | %9s %9s\n', ...
-        'n', 'm', 'h', 'N', 'NC', 'cgs', 'err Subst', 'Substr time', ...
-        'err Multi Schwarz', 'Multi Schwarz time', ...
-        'err Add Schwarz', 'Add Schwarz time');
-fprintf('%s\n', repmat('-', 1, 101));
+% Console table: each heading is centred over its column, and the rows use
+% the same widths (5, 5, 9, 9 and 6 characters, then 9 per time or error)
+ctr    = @(s, w) [blanks(floor((w - numel(s))/2)), s, blanks(ceil((w - numel(s))/2))];
+rowFmt = ['%5d %5g %9.2e %9d %6d | %9.4f | %9.1e %9.4f | %9.1e %9.4f | ' ...
+          '%9.1e %9.4f | %9.1e %9.4f\n'];
+hdr1 = [blanks(38) ' | ' ctr('A\b', 9) ' | ' ctr('pcg', 19) ' | ' ctr('Substructuring', 19) ...
+        ' | ' ctr('Mult. Schwarz', 19) ' | ' ctr('Add. Schwarz', 19)];
+hdr2 = [ctr('n', 5) ' ' ctr('m', 5) ' ' ctr('h', 9) ' ' ctr('N', 9) ' ' ctr('NC', 6) ...
+        ' | ' ctr('time', 9) repmat([' | ' ctr('err', 9) ' ' ctr('time', 9)], 1, 4)];
+fprintf('\nerr = ||u - A\\b|| / ||A\\b||; times in seconds, fastest of %d runs\n\n', nRepeats);
+fprintf('%s\n%s\n%s\n', hdr1, hdr2, repmat('-', 1, numel(hdr2)));
 
 for t = 1:nCases
     %sqrt_m = cases(t, 1);  s = cases(t, 2);  n = cases(t, 3);
@@ -137,19 +175,24 @@ for t = 1:nCases
         N = size(A, 1);  NC = numel(Gamma);
         res(t, 4:5) = [N, NC];
 
-        % Reference: cgs on the whole system
+        % Reference: a direct solve of the whole system; every error is against it
+        [out, tDirect] = timeRuns(@() A \ b, 1, nRepeats);
+        uRef = out{1};
+        nRef = norm(uRef);
+        res(t, 6) = tDirect;
+
+        % pcg on the whole system, for comparison (the preconditioner is
+        % built outside the timing)
         opts.type = 'ict';
         opts.droptol = 1e-3;
         L = ichol(A, opts);
-        [out, tRef] = timeRuns(@() pcg(A, b, cgTol, cgMaxit, L, L'), 2, nRepeats);
-        uRef = out{1};
-        nRef = norm(uRef);
-        res(t, 6) = tRef;
+        [out, tPcg] = timeRuns(@() pcg(A, b, cgTol, cgMaxit, L, L'), 2, nRepeats);
+        res(t, 7:8) = [norm(out{1} - uRef) / nRef, tPcg];
 
         % Substructuring with S formed explicitly
         try
             [out, tDir] = timeRuns(@() Substructuring(A, b, Ik, Gamma, false), 1, nRepeats);
-            res(t, 7:8) = [norm(out{1} - uRef) / nRef, tDir];
+            res(t, 9:10) = [norm(out{1} - uRef) / nRef, tDir];
             uAll{t, 1} = out{1};
         catch err
             fprintf('Case %d: substructuring with S formed failed: %s\n', t, err.message);
@@ -159,7 +202,7 @@ for t = 1:nCases
         Jk = {J1, J2};
         try
             [out, tDir] = timeRuns(@() multSchwarz(A, b, Jk, cgTol, cgMaxit, zeros(size(b))), 1, nRepeats);
-            res(t, 9:10) = [norm(out{1} - uRef) / nRef, tDir];
+            res(t, 11:12) = [norm(out{1} - uRef) / nRef, tDir];
             uAll{t, 2} = out{1};
         catch err
             fprintf('Case %d: Multi Schwarz failed: %s\n', t, err.message);
@@ -168,17 +211,16 @@ for t = 1:nCases
         % Add Schwarz
         try
             [out, tDir] = timeRuns(@() addSchwarz(A, b, Jk, cgTol, cgMaxit, zeros(size(b)), 0.5), 1, nRepeats);
-            res(t, 11:12) = [norm(out{1} - uRef) / nRef, tDir];
+            res(t, 13:14) = [norm(out{1} - uRef) / nRef, tDir];
             uAll{t, 3} = out{1};
         catch err
             fprintf('Case %d: Add Schwarz failed: %s\n', t, err.message);
         end
 
-        clear A b I1 I2 J1 J2 Ik Jk Gamma uRef out
+        clear A b L I1 I2 J1 J2 Ik Jk Gamma uRef out
     end
 
-    fprintf('%5d %5g %9.2e %9d %6d | %9.4f | %9.1e %9.4f | %9.1e %9.4f | %9.1e %9.4f \n', ...
-            res(t, 1:12));
+    fprintf(rowFmt, res(t, 1:14));
 end
 
 %% Results table and CSV
@@ -207,7 +249,7 @@ if makePlots
     studyTitles = {sprintf('Refine h, m = %gn', overlap), 'Refine h, m = 2'};
     xVar = {'n', 'n'};
     xLab = {'n = 1/h', 'n = 1/h'};
-    lineColors = lines(4);   % cgs, then the three methods: each keeps its color in both panels
+    lineColors = lines(5);   % A\b, pcg, then the three methods: each keeps its color in both panels
     studies = unique(results.study(~isnan(results.N)));
     figSum = figure('Name', 'T-shape study: run time and error');
     for i = 1:numel(studies)
@@ -218,8 +260,9 @@ if makePlots
         ax = subplot(numel(studies), 2, 2*i - 1);
         ax.ColorOrder = lineColors;
         hold(ax, 'on');
-        plot(ax, x, rows.time_ref, 'o-', x, rows.time_Substructuring, 's-', ...
-             x, rows.time_multSchwarz, '^-', x, rows.time_addSchwarz, 'd-');
+        plot(ax, x, rows.time_direct, 'v-', x, rows.time_pcg, 'o-', ...
+             x, rows.time_Substructuring, 's-', x, rows.time_multSchwarz, '^-', ...
+             x, rows.time_addSchwarz, 'd-');
         set(ax, 'XScale', 'log', 'YScale', 'log');
         xticks(ax, unique(x));
         grid(ax, 'on');
@@ -227,21 +270,22 @@ if makePlots
         xlabel(ax, xLab{st});
         ylabel(ax, 'Time (s)');
         title(ax, [studyTitles{st} ': run time']);
-        legend(ax, [{'cgs (reference)'}, methodLabels], 'Location', 'northwest');
+        legend(ax, [{'A\b', 'pcg (ichol)'}, methodLabels], 'Location', 'northwest', ...
+               'Interpreter', 'none');
 
         ax = subplot(numel(studies), 2, 2*i);
-        ax.ColorOrder = lineColors(2:4, :);
+        ax.ColorOrder = lineColors(2:5, :);
         hold(ax, 'on');
-        plot(ax, x, rows.err_Substructuring, 's-', x, rows.err_multSchwarz, '^-', ...
-             x, rows.err_addSchwarz, 'd-');
+        plot(ax, x, rows.err_pcg, 'o-', x, rows.err_Substructuring, 's-', ...
+             x, rows.err_multSchwarz, '^-', x, rows.err_addSchwarz, 'd-');
         set(ax, 'XScale', 'log', 'YScale', 'log');
         xticks(ax, unique(x));
         grid(ax, 'on');
         box(ax, 'on');
         xlabel(ax, xLab{st});
-        ylabel(ax, '||u - u_{cgs}|| / ||u_{cgs}||');
-        title(ax, [studyTitles{st} ': error relative to cgs']);
-        legend(ax, methodLabels, 'Location', 'best');
+        ylabel(ax, '||u - u_{direct}|| / ||u_{direct}||');
+        title(ax, [studyTitles{st} ': error relative to the direct solve']);
+        legend(ax, [{'pcg (ichol)'}, methodLabels], 'Location', 'best');
     end
     drawnow;
     saveFigure(figSum, plotDir, 'summary_time_and_error', plotFormats);
@@ -289,10 +333,14 @@ if makePlots || visualize
     if makePlots
         figure(figSum);                 % bring the summary to the front
     end
-    fprintf('\nFigures saved to %s\n', fullfile(pwd, plotDir));
+    fprintf('\nFigures saved to %s\n', plotDir);
 end
 
+fprintf('\nAll results for this run are in %s\n', runDir);
+diary off
+
 %% Local functions
+
 function [out, tBest] = timeRuns(fun, nOut, nRepeats)
 % Runs fun nRepeats times; returns its nOut outputs (from the last run)
 % and the fastest run time.
