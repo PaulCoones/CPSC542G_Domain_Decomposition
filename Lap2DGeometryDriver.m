@@ -47,8 +47,8 @@ geoms = {
     'Square',        4, 2, 4, 2, 0
     'L-shape',       4, 2, 2, 2, 0
     'T-shape',       4, 2, 2, 2, 1
-    'Asymmetric T',  4, 2, 2, 2, 0.5
-    'Narrow T',      4, 2, 1, 2, 1.5      % same bottom, interface half as long
+    'Asymmetric T',  5, 2, 2, 2, 1
+    'Narrow T',      5, 2, 1, 2, 2      % same bottom, interface half as long
 };
 nList   = [16 32 64 128 256 512 1028 2048];   % grid resolutions run for every domain (h = 1/n)
 overlap = 0.25;      % width of the Schwarz overlap: m = overlap*n grid layers
