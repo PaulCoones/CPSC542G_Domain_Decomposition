@@ -75,7 +75,7 @@ addTimestamp = true;       % add the date and time (to the minute) to the folder
                            % reused, its CSV and plots are overwritten and its logs are added to
 
 n     = 1024;              % the grid is fixed: h = 1/n
-mList = [2 4 8 16 32 64 128 256 341 512 683 768 922];   % the overlaps tested, in grid layers
+mList = [2 4 8 16 32 64 128 256 341 512 683 768];   % the overlaps tested, in grid layers
 
 % The T-shape, source and Dirichlet value of Lap2DTDriver
 domainName = 'T-shape';    % this geometry's name in the CSV's domain column
