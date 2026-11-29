@@ -3,122 +3,159 @@
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 %% Lap2DTOverlapDriver.m
-% Driver script: how the overlap between the two Schwarz subdomains of the
-% T-shaped domain from Lap2DTshape affects multiplicative and additive
-% Schwarz on a fine grid (n = 1028 by default). The system is built once,
-% since A and b don't depend on the overlap. For each overlap m (in grid
-% layers) both methods are run, and their iteration counts, run times and
-% errors are recorded. The direct solve A\b is the reference for every
-% error; pcg and substructuring, which don't use the overlap, are timed
-% once as baselines.
-% Everything is saved as soon as each overlap is done, before the next one
-% starts, so an interrupted run keeps what it finished:
-%   the CSV, holding one row for every overlap done so far,
-%   the summary plot of iterations, run time, error and subdomain sizes
-%   against the overlap width, redrawn with the overlaps done so far,
-%   for the overlaps in visualizeM (all of them by default), the plots of
-%   both methods' solutions from visualizeMySolution, which is handed the
-%   A\b solution so it doesn't solve the system again.
-% Each run gets its own folder, by default in your MATLAB Drive, holding
-% the CSVs, the plots and a log of everything printed. No figure window
-% opens while it runs; the summary is shown at the end.
+% Driver script: how multiplicative and additive Schwarz depend on the
+% overlap m (in grid layers) on the T-shaped domain of Lap2DTDriver, with
+% the grid fixed at n = 1024. The T-shape, source, Dirichlet value,
+% tolerance, iteration limit and relaxation parameter are those of
+% Lap2DTDriver. pcg (with an incomplete Cholesky preconditioner) and
+% substructuring (S formed explicitly) don't use the overlap, so they and
+% the reference A\b run once, on the first case, and their results are
+% copied into every row.
+% The cases run from the largest m to the smallest: the Schwarz methods
+% need the most iterations at small m, so the slowest cases come last, as
+% the largest n do in the other drivers, and an interrupted run keeps the
+% faster cases it finished.
+% The timing, thread limits, peak-memory measurement, output folders,
+% figure handling and CSV columns are the same as in Lap2DTDriver and
+% Lap2DGeometryDriver, so the three CSVs can be stacked. This driver's rows
+% have study = 3 (n fixed, m varied); its rows with m = 2 and m = n/4
+% repeat Lap2DTDriver's studies 2 and 1 at the same n.
+% Everything is saved as soon as each case is done, before the next one
+% starts, so an interrupted run keeps what it finished: the CSV (one row
+% per case so far), the summary plot (redrawn each time) and the solution
+% plots from visualizeMySolution (both Schwarz methods for every m; pcg and
+% substructuring once, drawn with the subdomains without overlap), which is
+% handed the A\b solution so it doesn't solve the system again.
+% Each run gets its own folder, named by runName (with the date and time,
+% to the minute, added unless addTimestamp is false), holding runName.csv,
+% the plots in runName_plots, a log of everything printed (including the
+% tables) in runName_log.txt and what visualizeMySolution prints for each
+% solution plot (the errors against A\b in several norms, residuals and
+% subdomain sizes) in runName_solution_stats.txt. It is written locally
+% ('DD results' in the current folder, by default), and after every case
+% its new and changed files are copied to the same folder in your MATLAB
+% Drive. Without MATLAB Drive only the local copy is kept.
+% No figure window ever opens: every figure is drawn hidden, saved (.png
+% and .fig; the .fig files open visible) and closed.
+% pcg, substructuring and both Schwarz methods run on nThreads computational
+% threads, with nThreads pool workers for the parfor loops, so each gets the
+% same cores; building the system, A\b and the plots use all of them.
+% Every iterative method starts from a zero initial guess.
 %
-% The overlapping subdomains are those of Lap2DTshape: J1 = I1 + Gamma
-% grown by m layers into the top, J2 = I2 + Gamma grown by m layers into
-% the bottom. They are grown here one overlap after the next, instead of
-% rebuilding the system for every m, using the same rule as Lap2DTshape
-% (checked against it at start-up). The overlap width delta = 2(m+1)h is
-% the distance between the two artificial boundaries.
-%
-% For each overlap m it reports:
-%   m, delta, the number of unknowns in J1, in J2 and in both,
-%   for each Schwarz method: the iterations, err = ||u - A\b|| / ||A\b||,
-%   the run time (setup + iterations, the fastest of nRepeats runs) and
-%   the setup time (a run with a single iteration: the factorizations
-%   plus one iteration).
+% For each overlap m it reports (in the CSV):
+%   the geometry (domain, x1, y1, x2, y2, a), n (h = 1/n), m, the study (3),
+%   the number of unknowns N and the number of interface unknowns NC,
+%   the time and peak memory of building the system and the overlapping
+%   subdomains for that m with Lap2DTshape (part of no method's run time),
+%   for each Schwarz method: the error relative to the direct solve,
+%   err = ||u - A\b|| / ||A\b||, the run time (setup included; the fastest
+%   of nRepeats runs), the iterations, the peak memory, the true relative
+%   residual ||b - A*u|| / ||b|| and a status (1 converged, 0 not
+%   converged, -1 failed),
+%   and the same for A\b, pcg and substructuring, computed once.
+% The console and the log also show the overlap width 2(m + 1)h, the
+% distance between the two artificial boundaries, and the subdomain sizes.
 %
 % Requires on the MATLAB path:
 %   Lap2DTshape.m          [A, b, I1, I2, Gamma, J1, J2] = ...
 %                              Lap2DTshape(x1, y1, x2, y2, a, n, sourceFcn, c, m)
-%   multSchwarz.m          [u, iters] = multSchwarz(A, b, Jk, tol, maxIter, uInit)
-%   addSchwarz.m           [u, iters] = addSchwarz(A, b, Jk, tol, maxIter, uInit, omega)
 %   Substructuring.m       u = Substructuring(A, b, Ik, Gamma, enableCG)
+%   multSchwarz.m          [u, iters] = multSchwarz(A, b, Jk, tol, maxSweeps, uInit)
+%   addSchwarz.m           [u, iters] = addSchwarz(A, b, Jk, tol, maxSweeps, uInit, omega)
 %   GaussSource.m          sourceFcn = GaussSource(xo, yo, peak, width)
 %   visualizeMySolution.m  the six-panel plot of one solution of a Lap2DTshape system
 
 clear; clc;
 
 %% Settings
-n     = 1024;                                 % grid spacing h = 1/n
-mList = [4 8 16 32 64 128 256 512 768 1024];      % overlaps to test, in grid layers
+runName      = 'overlap_study';     % names this run's folder and files,
+                                    % e.g. 'Nov_29_Overnight_Overlap_Test'
+addTimestamp = true;       % add the date and time (to the minute) to the folder name, so no
+                           % run overwrites another; false: a folder of the same name is
+                           % reused, its CSV and plots are overwritten and its logs are added to
 
+n     = 1024;              % the grid is fixed: h = 1/n
+mList = [2 4 8 16 32 64 128 256 341 512 683 768];   % the overlaps tested, in grid layers
+
+% The T-shape, source and Dirichlet value of Lap2DTDriver
+domainName = 'T-shape';    % this geometry's name in the CSV's domain column
 x1 = 4;
 y1 = 2;
 x2 = 2;
 y2 = 2;
-a  = 1;
+a = 1;
 
-peak  = 1;
+peak = 1;
 width = 1;
-sourceFcn   = GaussSource(x1/2, y1, peak, width);   % any vectorized source term
-c           = 1;          % Dirichlet value on the outer boundary
-tol         = 1e-10;      % relative residual tolerance for the Schwarz iterations and pcg
-maxIter     = 20000;      % Schwarz iteration limit
-omega       = 0.5;        % additive Schwarz relaxation parameter
-pcgMaxit    = 5000;       % pcg iteration limit
-baselines   = true;       % also time pcg and substructuring once (neither uses the overlap)
-timeSetup   = true;       % also time each method's setup (a run with one iteration)
-nRepeats    = 1;          % timed runs per method; the fastest is kept
-useParallel = true;       % run the parfor loops on a thread pool (Parallel Computing Toolbox)
-nThreads    = 2;          % thread workers in that pool: one per subdomain
-quickTest   = false;      % true: a short trial at n = 64 with two overlaps, to check the set-up
-saveCSV     = true;       % write the results to csvFile and the baselines next to it
-csvFile     = 'overlap.csv';   % name of the CSV; may include a folder
-makePlots   = true;       % plot iterations, run time, error and subdomain sizes against the overlap
-visualize   = true;       % plot the solutions of the overlaps in visualizeM with visualizeMySolution
-visualizeM  = [];         % overlaps whose solutions are plotted, right after their runs; [] = all
-closePlots  = true;       % close each solution figure once it is saved
-plotDir     = 'overlap_plots';     % folder the figures are saved in
-plotFormats = {'png', 'fig'};      % file types each figure is saved as
-resultsRoot = '';         % folder for each run's results; '' = 'DD results' in your MATLAB Drive
-logFile     = 'overlap_log.txt';   % everything printed in the Command Window
+sourceFcn    = GaussSource(x1/2, y1, peak, width);   % the middle of the interface, (2, 2)
+c            = 1;          % Dirichlet value on the outer boundary
+cgTol        = 1e-10;      % tolerance for pcg and the Schwarz iterations
+maxIter      = 8000;       % iteration limit for pcg and both Schwarz methods: a safety stop
+                           % above what any of them needs (additive Schwarz with m = 2
+                           % needs about 4,500 at n = 1024)
+omega        = 0.5;        % relaxation parameter for additive Schwarz
+nRepeats     = 2;          % timed runs per method; the fastest is kept
+useParallel  = true;       % run the parfor loops on a thread pool (Parallel Computing Toolbox)
+nThreads     = 2;          % thread workers in that pool (one per subdomain), and the
+                           % computational threads of pcg, substructuring and both
+                           % Schwarz methods; A\b gets all of them
+quickTest    = true;      % true: a quick check at n = 64, with the m values up to n/4
+saveCSV      = true;       % write the results table to runName.csv after every case
+makePlots    = true;       % plot iterations, run time, error and peak memory against m
+memBudgetGB  = 29;         % memory budget, drawn on the memory plot
+visualize    = true;       % plot the solutions with visualizeMySolution
+plotFormats  = {'png', 'fig'};   % file types each figure is saved as
+localRoot    = '';         % local folder for each run's results; '' = 'DD results' in the current folder
+resultsRoot  = '';         % MATLAB Drive folder they are copied to; '' = 'DD results' in your MATLAB Drive
 
 if quickTest
     n = 64;
-    mList = [2 8];
-    visualizeM = [];
+    mList = mList(mList <= n/4);
 end
-mList = unique(round(mList(:)))';    % ascending, since each overlap is grown from the previous one
-assert(all(mList >= 0), 'The overlaps in mList must be nonnegative integers.');
-if isempty(visualizeM)
-    visualizeM = mList;
-end
+% The largest m first: the Schwarz methods need the most iterations at small
+% m, so the slowest cases come last
+cases = sort(mList(:), 'descend');
 
-%% Output folder: one per run, inside MATLAB Drive unless resultsRoot says otherwise
+%% Output folders: one per run, written locally and copied to MATLAB Drive
+% Every file is written to the local folder first, so the results are kept
+% even if MATLAB Drive is unavailable; after every case the new and changed
+% files are copied to the MATLAB Drive folder.
+if isempty(localRoot)
+    localRoot = fullfile(pwd, 'DD results');
+end
 if isempty(resultsRoot)
     try
         resultsRoot = fullfile(matlabdrive, 'DD results');   % needs MATLAB Connector running
     catch
         warning(['MATLAB Drive not found (install and start MATLAB Connector); ' ...
-                 'saving results under %s.'], pwd);
-        resultsRoot = pwd;
+                 'keeping only the local copy.']);
     end
 end
-[~, runName] = fileparts(csvFile);
-runDir = fullfile(resultsRoot, [runName '_' char(datetime('now', 'Format', 'yyyy-MM-dd_HHmm'))]);
+assert(~isempty(runName) && ~any(ismember(runName, '/\:*?"<>|')), ...
+       'runName must be a valid file name (no / \ : * ? " < > |).');
+runFolder = runName;
+if addTimestamp
+    runFolder = [runName '_' char(datetime('now', 'Format', 'yyyy-MM-dd_HHmm'))];
+end
+runDir    = fullfile(localRoot, runFolder);     % every file is written here
+driveDir  = '';                                 % and copied here
+if ~isempty(resultsRoot) && ~strcmp(fullfile(resultsRoot), fullfile(localRoot))
+    driveDir = fullfile(resultsRoot, runFolder);
+end
 if ~isfolder(runDir)
     mkdir(runDir);
 end
-baseFile = fullfile(runDir, [runName '_baselines.csv']);
-csvFile  = fullfile(runDir, csvFile);
-plotDir  = fullfile(runDir, plotDir);
-logFile  = fullfile(runDir, logFile);
-if saveCSV
-    csvFolder = fileparts(csvFile);
-    if ~isempty(csvFolder) && ~isfolder(csvFolder)
-        mkdir(csvFolder);
+if ~isempty(driveDir) && ~isfolder(driveDir)
+    [ok, msg] = mkdir(driveDir);
+    if ~ok
+        warning('Could not create %s (%s); keeping only the local copy.', driveDir, msg);
+        driveDir = '';
     end
 end
+csvFile = fullfile(runDir, [runName '.csv']);
+plotDir = fullfile(runDir, [runName '_plots']);
+logFile = fullfile(runDir, [runName '_log.txt']);
+statsFile = fullfile(runDir, [runName '_solution_stats.txt']);
 if (makePlots || visualize) && ~isfolder(plotDir)
     mkdir(plotDir);
 end
@@ -126,11 +163,10 @@ end
 diary off
 diary(logFile);                     % record everything printed, including the tables
 fprintf('Results for this run go to %s\n', runDir);
-tAll = tic;
-skipped = setdiff(visualizeM, mList);
-if visualize && ~isempty(skipped)
-    fprintf('Not in mList, so their solutions are not plotted: m = %s\n', num2str(skipped));
+if ~isempty(driveDir)
+    fprintf('and are copied after every case to %s\n', driveDir);
 end
+tAll = tic;
 
 %% Parallel pool (started before any timing, so start-up isn't measured)
 % A thread pool with exactly nThreads workers. Any other pool that is already
@@ -148,244 +184,310 @@ if useParallel && ~isempty(ver('parallel'))
         end
         nWorkers = pool.NumWorkers;
     catch err
-        warning('Lab2DTOverlapDriver:noPool', 'Could not start a thread pool: %s', err.message);
+        warning('Lap2DTOverlapDriver:noPool', 'Could not start a thread pool: %s', err.message);
     end
 end
-fprintf('Thread workers: %d (0 means no pool); client computational threads: %d\n', ...
-        nWorkers, maxNumCompThreads);
+maxNumCompThreads('automatic');     % all cores, undoing any limit left from an earlier run
+allCompThreads = maxNumCompThreads;  % for building the systems, A\b and the plots
+fprintf(['Thread workers: %d (0 means no pool). Computational threads: %d for building the ' ...
+         'systems, A\\b and the plots; %d for pcg, substructuring and both Schwarz methods\n'], ...
+        nWorkers, allCompThreads, nThreads);
 
-%% Warm-up (the first call of each code path is slower), and a check that the
-% overlap grown by this driver is exactly the one Lap2DTshape builds
-[A0, b0, I10, I20, Gamma0, J10, J20] = Lap2DTshape(x1, y1, x2, y2, a, 4, sourceFcn, c, 0);
+%% Warm-up: the first call of each code path is slower (compilation, worker set-up)
+[A0, b0, I10, I20, Gamma0, J10, J20] = Lap2DTshape(4, 2, 2, 2, 1, 2, sourceFcn, c, 1);
 x0 = A0 \ b0; %#ok<NASGU>
-L0 = ichol(A0, struct('type', 'ict', 'droptol', 1e-3));
-[~, ~] = pcg(A0, b0, tol, pcgMaxit, L0, L0');
+[~, ~] = icholPcg(A0, b0, cgTol, maxIter);
 Substructuring(A0, b0, {I10, I20}, Gamma0, false);
-multSchwarz(A0, b0, {J10, J20}, tol, maxIter, zeros(size(b0)));
-addSchwarz(A0, b0, {J10, J20}, tol, maxIter, zeros(size(b0)), omega);
+multSchwarz(A0, b0, {J10, J20}, cgTol, maxIter, zeros(size(b0)));
+addSchwarz(A0, b0, {J10, J20}, cgTol, maxIter, zeros(size(b0)), omega);
+clear A0 b0 x0 I10 I20 Gamma0 J10 J20
 
-[~, ~, ~, ~, ~, J1chk, J2chk] = Lap2DTshape(x1, y1, x2, y2, a, 4, sourceFcn, c, 3);
-P0  = spones(A0);
-in1 = false(size(b0));  in1(J10) = true;
-in2 = false(size(b0));  in2(J20) = true;
-assert(isequal(find(growLayers(P0, in1, 3)), J1chk) && ...
-       isequal(find(growLayers(P0, in2, 3)), J2chk), ...
-       'The overlap grown by this driver does not match Lap2DTshape.');
-clear A0 b0 x0 L0 I10 I20 Gamma0 J10 J20 J1chk J2chk P0 in1 in2
-
-%% Build the system once: A, b and the reference solve don't depend on the overlap
-tBuild = tic;
-[A, b, I1, I2, Gamma, J1, J2] = Lap2DTshape(x1, y1, x2, y2, a, n, sourceFcn, c, 0);
-N  = size(A, 1);
-NC = numel(Gamma);
-h  = 1/n;
-fprintf('\nT-shape, n = %d (h = %.3g): N = %d unknowns, %d of them on the interface (built in %.1f s)\n', ...
-        n, h, N, NC, toc(tBuild));
-
-% Reference: a direct solve of the whole system; every error is against it
-[out, tDirect] = timeRuns(@() A \ b, 1, nRepeats);
-uRef    = out{1};
-nRef    = norm(uRef);
-nRefInf = norm(uRef, inf);
-fprintf('Reference A\\b: %.1f s\n', tDirect);
-reference = struct('uDirect', uRef, 'directSolveTime', tDirect);   % for visualizeMySolution
-
-% Baselines that don't use the overlap: one run each
-base = table({'A\b'; 'pcg (ichol)'; 'Substructuring'}, [tDirect; NaN; NaN], [0; NaN; NaN], ...
-             [0; NaN; NaN], [NaN; NaN; NaN], ...
-             'VariableNames', {'method', 'time', 'err', 'errInf', 'iterations'});
-if baselines
-    % pcg with an incomplete Cholesky preconditioner, built outside the timing
-    try
-        opts.type    = 'ict';
-        opts.droptol = 1e-3;
-        L = ichol(A, opts);
-        [out, tPcg] = timeRuns(@() pcg(A, b, tol, pcgMaxit, L, L'), 4, nRepeats);
-        base{2, 2:5} = [tPcg, norm(out{1} - uRef) / nRef, ...
-                        norm(out{1} - uRef, inf) / nRefInf, out{4}];
-        fprintf('pcg (ichol): err %.1e, %.1f s, %d iterations', base.err(2), tPcg, out{4});
-        if out{2} ~= 0
-            fprintf(' (flag %d: did not reach the tolerance)', out{2});
-        end
-        fprintf('\n');
-    catch err
-        fprintf('pcg failed: %s\n', err.message);
-    end
-    clear L
-
-    % Substructuring with S formed explicitly
-    try
-        [out, tSub] = timeRuns(@() Substructuring(A, b, {I1, I2}, Gamma, false), 1, nRepeats);
-        base{3, 2:4} = [tSub, norm(out{1} - uRef) / nRef, norm(out{1} - uRef, inf) / nRefInf];
-        fprintf('Substructuring (S formed): err %.1e, err inf %.1e, %.1f s\n', ...
-                base.err(3), base.errInf(3), tSub);
-    catch err
-        fprintf('Substructuring failed: %s\n', err.message);
-    end
-end
-clear out
-if saveCSV
-    writetable(base, baseFile);     % final already, so saved now
+% Peak memory per step: the peak is reset before each step and read after it
+memTracking = resetPeakMemory() && isfinite(peakMemoryGB());
+if memTracking
+    resetMem = @resetPeakMemory;
+    memPeak  = @peakMemoryGB;
+    fprintf('Peak memory is measured for every step; MATLAB uses %.1f GB after the warm-up\n', ...
+            peakMemoryGB());
+else
+    resetMem = @() false;
+    memPeak  = @() NaN;
+    fprintf('Peak memory can''t be measured here (it needs Linux), so the mem_ columns stay empty\n');
 end
 
-%% Overlap study
-% The two Schwarz methods, as functions of the subdomains and the iteration limit
-solvers = {@(Jk, its) multSchwarz(A, b, Jk, tol, its, zeros(N, 1)), ...
-           @(Jk, its) addSchwarz(A, b, Jk, tol, its, zeros(N, 1), omega)};
-methodTags   = {'multSchwarz', 'addSchwarz'};
-methodLabels = {'Multiplicative Schwarz', 'Additive Schwarz'};
+%% Run the study
+nCases    = numel(cases);
+domainCol = repmat({domainName}, nCases, 1);   % the CSV's 'domain' column
+% The same columns as Lap2DTDriver's and Lap2DGeometryDriver's CSVs (see
+% csvColumns), after the text column 'domain', so the CSVs can be stacked
+colNames = csvColumns();
+col = cell2struct(num2cell(1:numel(colNames)), colNames, 2);   % col.time_pcg = that column's index
+res = nan(nCases, numel(colNames));
+memCols = [col.mem_build, col.mem_direct, col.mem_pcg, col.mem_Substructuring, ...
+           col.mem_multSchwarz, col.mem_addSchwarz];
+% The columns of the methods that don't use the overlap (A\b, pcg and
+% substructuring): computed on the first case and copied into every row
+baseCols = [col.time_direct, col.mem_direct, ...
+            col.err_pcg, col.time_pcg, col.iters_pcg, col.mem_pcg, ...
+            col.relres_pcg, col.status_pcg, col.flag_pcg, ...
+            col.err_Substructuring, col.time_Substructuring, col.mem_Substructuring, ...
+            col.relres_Substructuring, col.status_Substructuring];
 
-P   = spones(A);                    % sparsity pattern of A, for growing the overlap
-in1 = false(N, 1);  in1(J1) = true; % J1 and J2 at m = 0: I1 + Gamma and I2 + Gamma
-in2 = false(N, 1);  in2(J2) = true;
-mDone = 0;                          % the overlap in1 and in2 hold
-clear J1 J2
+methodTags   = {'Substructuring', 'multSchwarz', 'addSchwarz'};   % as in colNames
+methodLabels = {'Substructuring', 'Multiplicative Schwarz', 'Additive Schwarz'};
 
-nM = numel(mList);
-colNames = {'n', 'm', 'delta', 'size_J1', 'size_J2', 'size_overlap', ...
-            'iters_multSchwarz', 'err_multSchwarz', 'errInf_multSchwarz', ...
-            'time_multSchwarz', 'setup_multSchwarz', ...
-            'iters_addSchwarz', 'err_addSchwarz', 'errInf_addSchwarz', ...
-            'time_addSchwarz', 'setup_addSchwarz'};
-res    = nan(nM, numel(colNames));
-
-% The summary figure, redrawn and saved after every overlap; hidden until the end
+% The summary figure, redrawn and saved after every case; never shown
 if makePlots
     sumName = sprintf('T-shape overlap study, n = %d', n);
-    figSum  = hiddenFigure('Name', sumName, 'Position', [50, 50, 1400, 950]);
+    figSum  = hiddenFigure('Name', sumName, 'Position', [50, 50, 1500, 950]);
 end
-sumFile = sprintf('overlap_summary_n%d', n);
 
-% Console table: each heading is centred over its column, and the rows use
-% the same widths
+% Console table: one row per overlap, for the two Schwarz methods (A\b, pcg
+% and substructuring don't use the overlap and are printed once, above it).
+% Each heading is centred over its column, and the rows use the same widths.
 ctr    = @(s, w) [blanks(floor((w - numel(s))/2)), s, blanks(ceil((w - numel(s))/2))];
-rowFmt = ['%5d %9.2e %9d %9d %9d | %6d %9.1e %9.1f %9.1f | ' ...
-          '%6d %9.1e %9.1f %9.1f | %5s\n'];
-printCols = [2 3 4 5 6 7 8 10 11 12 13 15 16];      % columns of res shown in the table
-hdr1 = [blanks(45) ' | ' ctr('Mult. Schwarz', 36) ' | ' ...
-        ctr(sprintf('Add. Schwarz (omega = %g)', omega), 36)];
-hdr2 = [ctr('m', 5) ' ' ctr('delta', 9) ' ' ctr('|J1|', 9) ' ' ctr('|J2|', 9) ' ' ctr('overlap', 9) ...
-        repmat([' | ' ctr('iters', 6) ' ' ctr('err', 9) ' ' ctr('time', 9) ' ' ctr('setup', 9)], 1, 2) ...
-        ' | ' ctr('done', 5)];
+rowFmt = '%5d %7.4f %9d %9d | %6d %9.1e %9.2f | %6d %9.1e %9.2f | %6.1f | %5s\n';
+hdr1 = [blanks(33) ' | ' ctr('Mult. Schwarz', 26) ' | ' ctr('Add. Schwarz', 26) ' | ' ctr('peak', 6)];
+hdr2 = [ctr('m', 5) ' ' ctr('width', 7) ' ' ctr('|J1|', 9) ' ' ctr('|J2|', 9) ...
+        repmat([' | ' ctr('iters', 6) ' ' ctr('err', 9) ' ' ctr('time', 9)], 1, 2) ...
+        ' | ' ctr('GB', 6) ' | ' ctr('done', 5)];
 tableHead = sprintf('%s\n%s\n%s\n', hdr1, hdr2, repmat('-', 1, numel(hdr2)));
-fprintf(['\ndelta = 2(m+1)h, the distance between the artificial boundaries; |J1|, |J2|, overlap = ' ...
-         'unknowns in J1, in J2 and in both\nerr = ||u - A\\b|| / ||A\\b||; time = setup + ' ...
-         'iterations (fastest of %d runs), setup = a run with one iteration; times in seconds\n' ...
-         'done = the clock time each row finished; started at %s\n\n'], ...
-        nRepeats, char(datetime('now', 'Format', 'HH:mm')));
-fprintf('%s', tableHead);
+fprintf(['\nn = %d (h = %.3g); width = 2(m + 1)h, the distance between the two artificial ' ...
+         'boundaries; |J1|, |J2| = the subdomain sizes\nerr = ||u - A\\b|| / ||A\\b||; ' ...
+         'times in seconds (setup included), fastest of %d runs; peak = the most memory ' ...
+         'MATLAB used in the case\n(the peak of each step, and each method''s residual and ' ...
+         'status, are in the CSV); done = the clock time each row finished; started at %s\n\n'], ...
+        n, 1/n, nRepeats, char(datetime('now', 'Format', 'HH:mm')));
 
-for t = 1:nM
-    m = mList(t);
-    in1 = growLayers(P, in1, m - mDone);
-    in2 = growLayers(P, in2, m - mDone);
-    mDone = m;
-    Jk = {find(in1), find(in2)};
-    res(t, 1:6) = [n, m, 2*(m + 1)*h, nnz(in1), nnz(in2), nnz(in1 & in2)];
-    keep  = visualize && ismember(m, visualizeM);
-    uNow  = cell(1, 2);             % this overlap's solutions, kept if they are to be plotted
+haveBaseline  = false;   % A\b, pcg and substructuring: run on the first case that builds
+headerPrinted = false;
+uRef = [];               % the A\b solution, the reference for every error (the same for every m)
+h = 1/n;
+for t = 1:nCases
+    m = cases(t);
     notes = {};
+    built = false;
+    sol = cell(1, 2);               % the two Schwarz solutions, for the plots
+    basePlots = cell(0, 3);         % {solution, tag, label} of pcg and substructuring, once
+    nJ = [NaN, NaN];                % the sizes of the two overlapping subdomains
+    % study 3: n fixed, m varied
+    res(t, [col.x1, col.y1, col.x2, col.y2, col.a, col.n, col.m, col.h, col.study]) = ...
+        [x1, y1, x2, y2, a, n, m, h, 3];
 
-    for k = 1:2
-        cols = 6 + 5*(k - 1) + (1:5);     % iters, err, errInf, time, setup of method k
-        try
-            [out, tRun] = timeRuns(@() solvers{k}(Jk, maxIter), 2, nRepeats);
-            u = out{1};
-            res(t, cols(1:4)) = [out{2}, norm(u - uRef) / nRef, ...
-                                 norm(u - uRef, inf) / nRefInf, tRun];
-            relRes = norm(b - A*u) / norm(b);
-            if relRes > tol
-                notes{end + 1} = sprintf(['   %s did not reach the tolerance: relative ' ...
-                                          'residual %.1e after %d iterations'], ...
-                                         methodLabels{k}, relRes, out{2}); %#ok<SAGROW>
-            end
-            if timeSetup
-                res(t, cols(5)) = setupTime(@() solvers{k}(Jk, 1));
-            end
-            if keep
-                uNow{k} = u;
-            end
-        catch err
-            notes{end + 1} = sprintf('   %s failed: %s', methodLabels{k}, err.message); %#ok<SAGROW>
-        end
+    % Build the system and this m's overlapping subdomains
+    resetMem();
+    tBuild = tic;
+    try
+        [A, b, I1, I2, Gamma, J1, J2] = Lap2DTshape(x1, y1, x2, y2, a, ...
+                                        n, sourceFcn, c, m);
+        built = true;
+        res(t, col.time_build) = toc(tBuild);
+    catch err
+        notes{end + 1} = sprintf('Lap2DTshape failed: %s', err.message);
     end
-    clear u out
+    res(t, col.mem_build) = memPeak();
 
-    fprintf(rowFmt, res(t, printCols), char(datetime('now', 'Format', 'HH:mm')));
+    if built
+        res(t, [col.N, col.NC]) = [size(A, 1), numel(Gamma)];
+        nJ = [numel(J1), numel(J2)];
+
+        if haveBaseline
+            res(t, baseCols) = baseline;    % A\b, pcg and substructuring don't use the overlap
+        else
+            % Reference: a direct solve of the whole system; every error is against it
+            resetMem();
+            try
+                [out, tDirect] = timeRuns(@() A \ b, 1, nRepeats);
+                uRef = out{1};
+                res(t, col.time_direct) = tDirect;
+            catch err
+                notes{end + 1} = sprintf('A\\b failed, so there are no errors: %s', err.message);
+            end
+            res(t, col.mem_direct) = memPeak();
+            clear out
+
+            % pcg and substructuring run on nThreads computational threads
+            maxNumCompThreads(nThreads);
+
+            % pcg on the whole system. Its incomplete Cholesky preconditioner
+            % is built inside the timed call, so its cost counts, and it is
+            % freed when the call returns.
+            resetMem();
+            try
+                [out, tPcg] = timeRuns(@() icholPcg(A, b, cgTol, maxIter), 4, nRepeats);
+                [relErr, relRes, status] = assessSolution(out{1}, uRef, A, b, cgTol, out{2});
+                res(t, [col.err_pcg, col.time_pcg, col.iters_pcg, col.relres_pcg, ...
+                        col.status_pcg, col.flag_pcg]) = [relErr, tPcg, out{4}, relRes, status, out{2}];
+                if out{2} ~= 0
+                    notes{end + 1} = sprintf('pcg stopped with flag %d after %d iterations', ...
+                                             out{2}, out{4});
+                elseif status ~= 1
+                    notes{end + 1} = sprintf(['pcg did not pass the convergence checks: ' ...
+                                              'relative residual %.1e'], relRes);
+                end
+                if status ~= -1
+                    basePlots(end + 1, :) = {out{1}, 'pcg', 'pcg (ichol)'};
+                end
+            catch err
+                res(t, col.status_pcg) = -1;
+                notes{end + 1} = sprintf('pcg failed: %s', err.message);
+            end
+            clear out
+            res(t, col.mem_pcg) = memPeak();
+
+            % Substructuring with S formed explicitly
+            resetMem();
+            try
+                [out, tRun] = timeRuns(@() Substructuring(A, b, {I1, I2}, Gamma, false), 1, nRepeats);
+                [relErr, relRes, status] = assessSolution(out{1}, uRef, A, b, cgTol, 0);
+                res(t, [col.err_Substructuring, col.time_Substructuring, ...
+                        col.relres_Substructuring, col.status_Substructuring]) = ...
+                    [relErr, tRun, relRes, status];
+                if status ~= 1
+                    notes{end + 1} = sprintf(['Substructuring did not pass the convergence ' ...
+                                              'checks: relative residual %.1e'], relRes);
+                end
+                if status ~= -1
+                    basePlots(end + 1, :) = {out{1}, 'Substructuring', 'Substructuring'};
+                end
+            catch err
+                res(t, col.status_Substructuring) = -1;
+                notes{end + 1} = sprintf('Substructuring failed: %s', err.message);
+            end
+            res(t, col.mem_Substructuring) = memPeak();
+            clear out
+            maxNumCompThreads(allCompThreads);
+
+            baseline = res(t, baseCols);
+            haveBaseline = true;
+            fprintf(['Computed once, as A\\b, pcg and substructuring don''t use the overlap ' ...
+                     '(N = %d, NC = %d):\n   A\\b %.2f s; pcg: err %.1e, %.2f s, %d ' ...
+                     'iterations; substructuring: err %.1e, %.2f s\n'], ...
+                    size(A, 1), numel(Gamma), ...
+                    res(t, [col.time_direct, col.err_pcg, col.time_pcg, col.iters_pcg, ...
+                            col.err_Substructuring, col.time_Substructuring]));
+            if ~isempty(notes)
+                fprintf('   %s\n', notes{:});
+                notes = {};
+            end
+            fprintf('\n');
+        end
+
+        % Multiplicative and additive Schwarz on this m's overlapping
+        % subdomains, on nThreads computational threads
+        maxNumCompThreads(nThreads);
+        Jk = {J1, J2};
+        schwarz = {@() multSchwarz(A, b, Jk, cgTol, maxIter, zeros(size(b))), ...
+                   @() addSchwarz(A, b, Jk, cgTol, maxIter, zeros(size(b)), omega)};
+        for k = 1:2
+            tag = methodTags{k + 1};
+            resetMem();
+            try
+                [out, tRun] = timeRuns(schwarz{k}, 2, nRepeats);
+                [relErr, relRes, status] = assessSolution(out{1}, uRef, A, b, cgTol, 0);
+                res(t, [col.(['err_' tag]), col.(['time_' tag]), col.(['iters_' tag]), ...
+                        col.(['relres_' tag]), col.(['status_' tag])]) = ...
+                    [relErr, tRun, out{2}, relRes, status];
+                if status ~= 1
+                    notes{end + 1} = sprintf(['%s did not reach the tolerance: relative ' ...
+                                              'residual %.1e after %d iterations'], ...
+                                             methodLabels{k + 1}, relRes, out{2}); %#ok<SAGROW>
+                end
+                if status ~= -1
+                    sol{k} = out{1};
+                end
+            catch err
+                res(t, col.(['status_' tag])) = -1;
+                notes{end + 1} = sprintf('%s failed: %s', methodLabels{k + 1}, err.message); %#ok<SAGROW>
+            end
+            res(t, col.(['mem_' tag])) = memPeak();
+            clear out
+        end
+        clear schwarz Jk
+        maxNumCompThreads(allCompThreads);   % all cores again, for the plots and the next case
+    end
+
+    if ~headerPrinted
+        fprintf('%s', tableHead);
+        headerPrinted = true;
+    end
+    fprintf(rowFmt, m, 2*(m + 1)*h, nJ, ...
+            res(t, [col.iters_multSchwarz, col.err_multSchwarz, col.time_multSchwarz, ...
+                    col.iters_addSchwarz, col.err_addSchwarz, col.time_addSchwarz]), ...
+            max(res(t, memCols)), char(datetime('now', 'Format', 'HH:mm')));
     if ~isempty(notes)
-        fprintf('%s\n', notes{:});
+        fprintf('   %s\n', notes{:});
     end
 
-    % Save the results so far before going on to the next overlap. A failed
+    % Save the results so far before going on to the next case. A failed
     % save is reported but doesn't stop the run.
-    results = array2table(res(1:t, :), 'VariableNames', colNames);
-    if saveCSV
-        try
-            writetable(results, csvFile);
-        catch err
-            fprintf('   Could not write %s: %s\n', csvFile, err.message);
-        end
-    end
+    results = checkpoint(csvFile, saveCSV, domainCol, res, colNames, t);
     if makePlots
         try
-            if ~isgraphics(figSum)  % recreate it if it was closed
-                figSum = hiddenFigure('Name', sumName, 'Position', [50, 50, 1400, 950]);
+            if ~isgraphics(figSum)      % recreate it if it was closed
+                figSum = hiddenFigure('Name', sumName, 'Position', [50, 50, 1500, 950]);
             end
-            drawSummary(figSum, results, base, omega, timeSetup, n, N, nM);
-            saveFigure(figSum, plotDir, sumFile, plotFormats);
+            drawOverlapSummary(figSum, results, methodLabels, memBudgetGB);
+            saveFigure(figSum, plotDir, 'summary_overlap', plotFormats);
         catch err
             fprintf('   Could not save the summary plot: %s\n', err.message);
         end
     end
 
-    % This overlap's solution plots, also saved before the next overlap
-    if keep && ~all(cellfun(@isempty, uNow))
+    % This case's solution plots, also saved before the next case. What
+    % visualizeMySolution prints goes to the solution stats file, so the
+    % table continues uninterrupted.
+    if built && visualize && ~isempty(uRef)
+        reference = struct('uDirect', uRef, 'directSolveTime', res(t, col.time_direct));
+        % pcg and substructuring, once, drawn with the subdomains without
+        % overlap (m = 0), as they don't use the overlap
+        for k = 1:size(basePlots, 1)
+            plotSolution(basePlots{k, 1}, A, b, I1, I2, Gamma, [I1; Gamma], [I2; Gamma], ...
+                         x1, y1, x2, y2, a, n, 0, c, sourceFcn, reference, basePlots{k, 3}, ...
+                         domainName, plotDir, sprintf('n%03d_%s', n, basePlots{k, 2}), ...
+                         plotFormats, statsFile);
+        end
+        % Both Schwarz methods, with this case's overlap
         for k = 1:2
-            if isempty(uNow{k})
-                continue            % this method failed on this overlap
-            end
-            fprintf('\n========== %s, n = %d, m = %d ==========\n', methodLabels{k}, n, m);
-            try
-                [fig, stats] = visualizeMySolution(uNow{k}, A, b, I1, I2, Gamma, Jk{1}, Jk{2}, ...
-                                                   x1, y1, x2, y2, a, n, m, c, sourceFcn, ...
-                                                   [], [], [], [], [], reference);
-                fig.Name = sprintf('%s, n = %d, m = %d', methodLabels{k}, n, m);
-                sgtitle(fig, sprintf('%s: %s, n = %d, m = %d (N = %d)', methodLabels{k}, ...
-                                     stats.domainType, n, m, stats.numUnknowns), ...
-                        'FontSize', 16, 'FontWeight', 'bold');
-                saveFigure(fig, plotDir, sprintf('n%d_m%d_%s', n, m, methodTags{k}), plotFormats);
-                if closePlots
-                    close(fig);
-                end
-            catch err
-                fprintf('m = %d, %s: plotting failed: %s\n', m, methodLabels{k}, err.message);
+            if ~isempty(sol{k})         % empty: this method failed on this case
+                plotSolution(sol{k}, A, b, I1, I2, Gamma, J1, J2, x1, y1, x2, y2, a, n, m, c, ...
+                             sourceFcn, reference, methodLabels{k + 1}, domainName, plotDir, ...
+                             sprintf('n%03d_m%g_%s', n, m, methodTags{k + 1}), plotFormats, ...
+                             statsFile);
             end
         end
-        fprintf('\n%s', tableHead);  % the table continues below
     end
-    clear Jk uNow
-end
-clear P in1 in2
 
-%% Final tables (the CSVs and plots were already saved after every overlap)
-results = array2table(res, 'VariableNames', colNames);
+    % Copy this case's new and changed files (CSV, logs, plots) to MATLAB Drive
+    copyToDrive(runDir, driveDir);
+    clear A b I1 I2 J1 J2 Gamma sol basePlots reference
+end
+
+%% Final table (the CSV and plots were already saved after every case)
+results = checkpoint(csvFile, saveCSV, domainCol, res, colNames, nCases);
 fprintf('\n');
 disp(results)
-disp(base)
 if saveCSV
-    fprintf('Results are in %s and %s\n', csvFile, baseFile);
+    fprintf('Results are in %s\n', csvFile);
 end
 if makePlots || visualize
     fprintf('Figures are in %s\n', plotDir);
 end
+if visualize
+    fprintf('What visualizeMySolution printed for each plot is in %s\n', statsFile);
+end
 if makePlots && isgraphics(figSum)
-    figSum.Visible = 'on';          % show the final summary
+    close(figSum);                      % saved after every case, never shown
 end
 
 fprintf('\nTotal time: %.2f h. All results for this run are in %s\n', toc(tAll)/3600, runDir);
+if ~isempty(driveDir)
+    fprintf('and in %s\n', driveDir);
+end
 diary off
+copyToDrive(runDir, driveDir);          % the finished log
 
-%% Local functions
+%% Local functions of this driver
 
 function [out, tBest] = timeRuns(fun, nOut, nRepeats)
 % Runs fun nRepeats times; returns its nOut outputs (from the last run)
@@ -399,28 +501,11 @@ function [out, tBest] = timeRuns(fun, nOut, nRepeats)
     end
 end
 
-function t = setupTime(fun)
-% Time of one call of fun, a Schwarz run with an iteration limit of 1: the
-% setup (factorizations) plus a single iteration. Its "did not converge"
-% warning is expected, so warnings are off during the call.
-    oldState = warning('off', 'all');
-    restore = onCleanup(@() warning(oldState));
-    tStart = tic;
-    fun();
-    t = toc(tStart);
-end
-
-function inSet = growLayers(P, inSet, layers)
-% Grows the set of unknowns marked true in inSet by the given number of
-% layers, by the rule Lap2DTshape uses: every unknown coupled to the set
-% through A joins it. P is the sparsity pattern of A, spones(A); P*x > 0
-% marks every unknown with a neighbour in the set (or in the set itself).
-    for r = 1:layers
-        if all(inSet)
-            return                  % the set already holds every unknown
-        end
-        inSet = (P * double(inSet)) > 0;
-    end
+function [x, flag, relres, iter] = icholPcg(A, b, tol, maxit)
+% pcg with an incomplete Cholesky preconditioner, built here so that its
+% cost is part of pcg's run time, from a zero initial guess.
+    L = ichol(A, struct('type', 'ict', 'droptol', 1e-3));
+    [x, flag, relres, iter] = pcg(A, b, tol, maxit, L, L', zeros(size(b)));
 end
 
 function fig = hiddenFigure(varargin)
@@ -429,119 +514,320 @@ function fig = hiddenFigure(varargin)
     fig = figure(varargin{:}, 'Visible', 'off');
 end
 
-function drawSummary(fig, results, base, omega, timeSetup, n, N, nTotal)
-% Draws the summary into fig from the overlaps done so far: iterations, run
-% time, error and subdomain sizes against the overlap width delta.
+function drawOverlapSummary(fig, results, methodLabels, memBudgetGB)
+% Redraws the summary into fig from the cases done so far, against the
+% overlap m: the iterations, run time, error relative to A\b and peak memory
+% of both Schwarz methods. pcg and substructuring (and A\b, in the memory
+% panel) don't use the overlap, so they are drawn as dashed horizontal
+% lines. The colours and markers are those of Lap2DTDriver's summary.
     clf(fig);
-    lineColors = lines(5);   % as in Lab2DTDriver: A\b, pcg, substructuring, multiplicative, additive
-    cMult = lineColors(4, :);
-    cAdd  = lineColors(5, :);
-    grey  = [0.5 0.5 0.5];
-    d     = results.delta;
-    xLab  = 'overlap width \delta = 2(m+1)h';
-    names = {'Multiplicative', sprintf('Additive (\\omega = %g)', omega)};
+    done = results(~isnan(results.N), :);
+    if isempty(done)
+        return
+    end
+    done = sortrows(done, 'm');
+    x = done.m;
+    xs = [min(x), max(x)];          % the dashed lines span the m values done so far
+    one = [1, 1];
+    lineColors = lines(5);          % A\b, pcg, then the three methods, as in Lap2DTDriver
+    n = done.n(1);
     tl = tiledlayout(fig, 2, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
+    otherLabels = [methodLabels(2:3), {'pcg (ichol)'}, methodLabels(1)];
 
-    % Iterations, with a 1/delta line through the smallest overlap
+    % Iterations of both Schwarz methods
     ax = nexttile(tl);
     hold(ax, 'on');
-    hl = [plot(ax, d, results.iters_multSchwarz, '^-', 'Color', cMult), ...
-          plot(ax, d, results.iters_addSchwarz, 'd-', 'Color', cAdd)];
-    leg = names;
-    k0 = find(isfinite(results.iters_multSchwarz), 1);
-    if ~isempty(k0) && numel(d) > 1
-        hl(end + 1) = plot(ax, d, results.iters_multSchwarz(k0) * d(k0) ./ d, ':', 'Color', grey);
-        leg{end + 1} = '\propto 1/\delta';
-    end
-    logLogAxes(ax, xLab, 'iterations', 'Iterations to reach the tolerance');
-    legend(ax, hl, leg, 'Location', 'northeast');
+    hm = plot(ax, x, done.iters_multSchwarz, '^-', 'Color', lineColors(4, :));
+    ha = plot(ax, x, done.iters_addSchwarz, 'd-', 'Color', lineColors(5, :));
+    overlapAxes(ax, x, 'Iterations', sprintf('n = %d: iterations', n));
+    legend(ax, [hm, ha], methodLabels(2:3), 'Location', 'best');
 
-    % Run time: total (solid) and setup (dashed), with the baselines as
-    % horizontal lines; the y-limits cover the lines too
+    % Run time, with pcg and substructuring as dashed lines
     ax = nexttile(tl);
     hold(ax, 'on');
-    hl = [plot(ax, d, results.time_multSchwarz, '^-', 'Color', cMult), ...
-          plot(ax, d, results.time_addSchwarz, 'd-', 'Color', cAdd)];
-    leg = names;
-    if timeSetup
-        hl = [hl, plot(ax, d, results.setup_multSchwarz, '^--', 'Color', cMult), ...
-                  plot(ax, d, results.setup_addSchwarz, 'd--', 'Color', cAdd)];
-        leg = [leg, {'Multiplicative setup', 'Additive setup'}];
-    end
-    for i = 1:height(base)
-        if isfinite(base.time(i)) && base.time(i) > 0
-            yline(ax, base.time(i), '-.', base.method{i}, 'Color', lineColors(i, :), ...
-                  'Interpreter', 'none', 'LabelHorizontalAlignment', 'left');
-        end
-    end
-    logLogAxes(ax, xLab, 'Time (s)', 'Run time');
-    fitLogLimits(ax, [results.time_multSchwarz; results.time_addSchwarz; ...
-                      results.setup_multSchwarz; results.setup_addSchwarz; base.time]);
-    legend(ax, hl, leg, 'Location', 'northeast');
+    hm = plot(ax, x, done.time_multSchwarz, '^-', 'Color', lineColors(4, :));
+    ha = plot(ax, x, done.time_addSchwarz, 'd-', 'Color', lineColors(5, :));
+    hp = plot(ax, xs, done.time_pcg(1)*one, '--', 'Color', lineColors(2, :));
+    hs = plot(ax, xs, done.time_Substructuring(1)*one, '--', 'Color', lineColors(3, :));
+    overlapAxes(ax, x, 'Time (s)', sprintf('n = %d: run time', n));
+    legend(ax, [hm, ha, hp, hs], otherLabels, 'Location', 'best');
 
-    % Error, with the baselines' errors as horizontal lines
+    % Error relative to the direct solve
     ax = nexttile(tl);
     hold(ax, 'on');
-    hl = [plot(ax, d, results.err_multSchwarz, '^-', 'Color', cMult), ...
-          plot(ax, d, results.err_addSchwarz, 'd-', 'Color', cAdd)];
-    for i = 2:height(base)
-        if isfinite(base.err(i)) && base.err(i) > 0
-            yline(ax, base.err(i), '-.', base.method{i}, 'Color', lineColors(i, :), ...
-                  'Interpreter', 'none', 'LabelHorizontalAlignment', 'left');
-        end
-    end
-    logLogAxes(ax, xLab, '||u - u_{direct}|| / ||u_{direct}||', 'Error relative to the direct solve');
-    fitLogLimits(ax, [results.err_multSchwarz; results.err_addSchwarz; base.err(2:end)]);
-    legend(ax, hl, names, 'Location', 'best');
+    hm = plot(ax, x, done.err_multSchwarz, '^-', 'Color', lineColors(4, :));
+    ha = plot(ax, x, done.err_addSchwarz, 'd-', 'Color', lineColors(5, :));
+    hp = plot(ax, xs, done.err_pcg(1)*one, '--', 'Color', lineColors(2, :));
+    hs = plot(ax, xs, done.err_Substructuring(1)*one, '--', 'Color', lineColors(3, :));
+    overlapAxes(ax, x, '||u - u_{direct}|| / ||u_{direct}||', sprintf('n = %d: error', n));
+    legend(ax, [hm, ha, hp, hs], otherLabels, 'Location', 'best');
 
-    % Subdomain sizes
+    % Peak memory of each step, with the memory budget as a dashed line
     ax = nexttile(tl);
     hold(ax, 'on');
-    hl = [plot(ax, d, results.size_J1, 'o-'), plot(ax, d, results.size_J2, 's-'), ...
-          plot(ax, d, results.size_overlap, 'x-')];
-    yline(ax, N, ':', 'all unknowns', 'Color', grey, 'LabelHorizontalAlignment', 'left');
-    logLogAxes(ax, xLab, 'unknowns', 'Subdomain sizes');
-    fitLogLimits(ax, [results.size_J1; results.size_J2; results.size_overlap; N]);
-    legend(ax, hl, {'J_1', 'J_2', 'J_1 \cap J_2'}, 'Location', 'southeast');
-
-    title(tl, sprintf('T-shape overlap study: n = %d (N = %d), %d of %d overlaps done', ...
-                      n, N, height(results), nTotal), 'FontSize', 16, 'FontWeight', 'bold');
+    hm = plot(ax, x, done.mem_multSchwarz, '^-', 'Color', lineColors(4, :));
+    ha = plot(ax, x, done.mem_addSchwarz, 'd-', 'Color', lineColors(5, :));
+    hd = plot(ax, xs, done.mem_direct(1)*one, '--', 'Color', lineColors(1, :));
+    hp = plot(ax, xs, done.mem_pcg(1)*one, '--', 'Color', lineColors(2, :));
+    hs = plot(ax, xs, done.mem_Substructuring(1)*one, '--', 'Color', lineColors(3, :));
+    yline(ax, memBudgetGB, '--', sprintf('%g GB budget', memBudgetGB), ...
+          'Color', [0.5 0.5 0.5], 'LabelHorizontalAlignment', 'left');
+    overlapAxes(ax, x, 'Peak memory (GB)', sprintf('n = %d: peak memory', n));
+    mem = [done.mem_multSchwarz; done.mem_addSchwarz; done.mem_direct(1); ...
+           done.mem_pcg(1); done.mem_Substructuring(1); memBudgetGB];
+    mem = mem(isfinite(mem) & mem > 0);
+    ylim(ax, [min(mem)/1.5, max(mem)*1.5]);     % keeps the budget line in view
+    legend(ax, [hm, ha, hd, hp, hs], [methodLabels(2:3), {'A\b', 'pcg (ichol)'}, methodLabels(1)], ...
+           'Location', 'northwest', 'Interpreter', 'none');
 end
 
-function logLogAxes(ax, xLab, yLab, ttl)
-% Log scales, grid, box and labels for one summary panel.
+function overlapAxes(ax, x, yLab, ttl)
+% Log scales, ticks at the m values, grid, box and labels for one panel
+% (as logAxes in Lap2DTDriver, against m instead of n).
     set(ax, 'XScale', 'log', 'YScale', 'log');
+    xticks(ax, unique(x));
+    xtickangle(ax, 45);
     grid(ax, 'on');
     box(ax, 'on');
-    xlabel(ax, xLab);
+    xlabel(ax, 'm (overlap in grid layers)');
     ylabel(ax, yLab);
     title(ax, ttl);
 end
 
-function fitLogLimits(ax, values)
-% Sets the y-limits of a log-scale panel to cover every finite positive
-% value given, with a margin. The values of the horizontal yline lines are
-% passed in too, so that the lines are always in view.
-    v = values(isfinite(values) & values > 0);
-    if ~isempty(v)
-        ylim(ax, [min(v)/1.5, max(v)*1.5]);
+%% Local functions shared by Lab2DTDriver and Lab2DGeometryDriver
+% The functions from here to the end of the file are the same in both
+% drivers. Keep the two copies identical, so that both drivers judge,
+% record, save and plot their results the same way.
+
+function names = csvColumns()
+% The numeric columns of the results CSV, after the text column 'domain'
+% (the geometry's name). Both drivers write exactly these columns, so their
+% CSVs can be stacked:
+%   x1, y1, x2, y2, a        the geometry, as passed to Lap2DTshape
+%   n, m, h, study           the grid (h = 1/n), the Schwarz overlap in grid
+%                            layers and its rule (1: m = overlap*n, 2: m = 2)
+%   N, NC                    the numbers of unknowns and interface unknowns
+%   time_build, mem_build    building the system with Lap2DTshape
+%   time_direct, mem_direct  the direct solve A\b, the reference
+%   per method               err (relative to A\b), time (setup included),
+%                            iters (iterative methods only), mem, relres
+%                            (true relative residual) and status (1
+%                            converged, 0 not converged, -1 failed);
+%                            flag_pcg is pcg's flag
+% Times are in seconds; memory is the peak of the MATLAB process in GB.
+    names = {'x1', 'y1', 'x2', 'y2', 'a', 'n', 'm', 'h', 'study', 'N', 'NC', ...
+             'time_build', 'mem_build', 'time_direct', 'mem_direct', ...
+             'err_pcg', 'time_pcg', 'iters_pcg', 'mem_pcg', ...
+             'relres_pcg', 'status_pcg', 'flag_pcg', ...
+             'err_Substructuring', 'time_Substructuring', 'mem_Substructuring', ...
+             'relres_Substructuring', 'status_Substructuring', ...
+             'err_multSchwarz', 'time_multSchwarz', 'iters_multSchwarz', 'mem_multSchwarz', ...
+             'relres_multSchwarz', 'status_multSchwarz', ...
+             'err_addSchwarz', 'time_addSchwarz', 'iters_addSchwarz', 'mem_addSchwarz', ...
+             'relres_addSchwarz', 'status_addSchwarz'};
+end
+
+function results = checkpoint(csvFile, saveCSV, domainCol, res, colNames, t)
+% The first t rows of the results as a table (the text column 'domain',
+% then the numeric columns of res) and, if saveCSV, written to csvFile:
+% first to a temporary file, which then replaces csvFile, so the CSV is
+% never left half-written. A failed write is reported but doesn't stop
+% the run.
+    rows = 1:t;
+    results = [table(domainCol(rows), 'VariableNames', {'domain'}), ...
+               array2table(res(rows, :), 'VariableNames', colNames)];
+    if ~saveCSV
+        return
+    end
+    tmp = [tempname(fileparts(csvFile)) '.csv'];
+    try
+        writetable(results, tmp);
+        [ok, msg] = movefile(tmp, csvFile, 'f');
+        if ~ok
+            error('%s', msg);
+        end
+    catch err
+        fprintf('   Could not write %s: %s\n', csvFile, err.message);
+        if isfile(tmp)
+            delete(tmp);
+        end
     end
 end
 
+function [relErr, relres, status] = assessSolution(u, uRef, A, b, tol, flag)
+% How good a solution u of A*u = b is:
+%   relErr = ||u - uRef||_2 / ||uRef||_2, the error relative to the direct
+%            solve uRef (NaN without one),
+%   relres = ||b - A*u||_2 / ||b||_2, the true relative residual (absolute
+%            when b = 0),
+%   status = 1 converged (relres <= tol, and flag == 0, where flag is
+%            pcg's flag and 0 for the other methods), 0 not converged,
+%            -1 not a finite real vector of the right size (relErr and
+%            relres are then NaN).
+    relErr = NaN;
+    relres = NaN;
+    status = -1;
+    if ~(isnumeric(u) && isreal(u) && numel(u) == numel(b) && all(isfinite(u(:))))
+        return
+    end
+    u = u(:);
+    bNorm = norm(b, 2);
+    if bNorm == 0
+        bNorm = 1;
+    end
+    relres = norm(b - A*u, 2) / bNorm;
+    status = double(relres <= tol && flag == 0);
+    if ~isempty(uRef)
+        relErr = norm(u - uRef, 2) / norm(uRef, 2);
+    end
+end
+
+function plotSolution(u, A, b, I1, I2, Gamma, J1, J2, x1, y1, x2, y2, a, n, m, c, ...
+                      sourceFcn, reference, label, domainName, folder, fileName, ...
+                      formats, statsFile)
+% Plots one method's solution u with visualizeMySolution (reference holds
+% the A\b solution and its run time, so it isn't solved again), saves the
+% figure in folder as fileName.<format> and closes it; the figure is
+% hidden the whole time. What visualizeMySolution prints is added to
+% statsFile under a heading, instead of going to the console and the log.
+% A failure is reported but doesn't stop the run, and any figure it left
+% behind is closed.
+    oldFigures = findall(groot, 'Type', 'figure');
+    try
+        [fig, stats, printed] = visualizeQuietly(u, A, b, I1, I2, Gamma, J1, J2, ...
+                                                 x1, y1, x2, y2, a, n, m, c, sourceFcn, ...
+                                                 [], [], [], [], [], reference);
+        appendText(statsFile, sprintf('\n========== %s: %s, n = %d, m = %g ==========\n%s', ...
+                                      label, domainName, n, m, printed));
+        fig.Name = sprintf('%s: %s, n = %d, m = %g', label, domainName, n, m);
+        sgtitle(fig, sprintf('%s: %s, n = %d, m = %g (N = %d)', label, domainName, n, m, ...
+                             stats.numUnknowns), 'FontSize', 16, 'FontWeight', 'bold');
+        saveFigure(fig, folder, fileName, formats);
+    catch err
+        fprintf('   %s, %s, n = %d: plotting failed: %s\n', label, domainName, n, err.message);
+    end
+    newFigures = findall(groot, 'Type', 'figure');
+    for i = 1:numel(newFigures)
+        if ~any(newFigures(i) == oldFigures)
+            closeIfValid(newFigures(i));
+        end
+    end
+end
+
+function [fig, stats, printed] = visualizeQuietly(varargin)
+% Calls visualizeMySolution(varargin{:}) and returns what it prints as
+% text, instead of printing it.
+    fig = [];
+    stats = [];
+    printed = evalc('[fig, stats] = visualizeMySolution(varargin{:});');
+end
+
+function appendText(file, txt)
+% Adds txt to the end of file; a failed write is reported but doesn't stop
+% the run.
+    fid = fopen(file, 'a');
+    if fid < 0
+        fprintf('   Could not write %s\n', file);
+        return
+    end
+    fprintf(fid, '%s', txt);
+    fclose(fid);
+end
+
 function saveFigure(fig, folder, name, formats)
-% Saves fig in folder as name.<ext> for each extension in formats:
-% 'fig' writes a MATLAB figure file, and any other extension (png, jpg,
-% pdf, ...) goes through exportgraphics. The figures are drawn hidden, and
-% a .fig file keeps that, so before saving one the figure gets a CreateFcn
-% that shows it when the file is opened. Set on an existing figure, a
-% CreateFcn doesn't run, so nothing appears now.
+% Saves fig in folder as name.<ext> for each extension in formats: 'fig'
+% writes a MATLAB figure file, and any other extension (png, jpg, pdf, ...)
+% goes through exportgraphics. Each file is written to a temporary name and
+% then moved into place, so it is never left half-written. The figure
+% stays hidden: before a .fig file is written, the figure gets a CreateFcn
+% that shows it when the file is opened later (set on an existing figure, a
+% CreateFcn doesn't run, so nothing appears now).
+    drawnow;
     for i = 1:numel(formats)
         file = fullfile(folder, [name '.' formats{i}]);
-        if strcmpi(formats{i}, 'fig')
-            set(fig, 'CreateFcn', 'set(gcbo,''Visible'',''on'')');
-            savefig(fig, file);
-        else
-            exportgraphics(fig, file, 'Resolution', 150);
+        tmp  = [tempname(folder) '.' formats{i}];
+        try
+            if strcmpi(formats{i}, 'fig')
+                set(fig, 'CreateFcn', 'set(gcbo,''Visible'',''on'')');
+                savefig(fig, tmp);
+            else
+                exportgraphics(fig, tmp, 'Resolution', 150);
+            end
+            [ok, msg] = movefile(tmp, file, 'f');
+            if ~ok
+                error('Could not save %s: %s', file, msg);
+            end
+        catch err
+            if isfile(tmp)
+                delete(tmp);
+            end
+            rethrow(err);
         end
+    end
+end
+
+function closeIfValid(fig)
+% Closes fig if it is still an open figure.
+    if ~isempty(fig) && isgraphics(fig, 'figure')
+        close(fig);
+    end
+end
+
+function ok = resetPeakMemory()
+% Resets the peak memory of this MATLAB process (VmHWM in /proc/self/status)
+% to its current memory use, so that peakMemoryGB reports the peak from
+% here on. Needs Linux 4.0 or later; returns false where that isn't possible.
+    ok = false;
+    fid = fopen('/proc/self/clear_refs', 'w');
+    if fid < 0
+        return
+    end
+    fprintf(fid, '5');
+    ok = fclose(fid) == 0;
+end
+
+function gb = peakMemoryGB()
+% Peak memory of this MATLAB process since the last resetPeakMemory, in GB
+% as Linux reports it (1 GB = 1024^3 bytes); NaN where it can't be read.
+    gb = NaN;
+    fid = fopen('/proc/self/status', 'r');
+    if fid < 0
+        return
+    end
+    status = fread(fid, Inf, '*char')';
+    fclose(fid);
+    tok = regexp(status, 'VmHWM:\s*(\d+)', 'tokens', 'once');
+    if ~isempty(tok)
+        gb = str2double(tok{1}) / 2^20;     % the file gives kB
+    end
+end
+
+function copyToDrive(src, dst)
+% Copies every file under the folder src to the same place under dst,
+% skipping files that dst already has with the same size and a time no
+% older. Does nothing when dst is empty; a failed copy is reported but
+% doesn't stop the run.
+    if isempty(dst)
+        return
+    end
+    try
+        top = dir(src);
+        srcPath = top(1).folder;            % src as dir writes it
+        files = dir(fullfile(src, '**', '*'));
+        files = files(~[files.isdir]);
+        for i = 1:numel(files)
+            source = fullfile(files(i).folder, files(i).name);
+            target = fullfile(dst, extractAfter(source, [srcPath filesep]));
+            old = dir(target);
+            if isempty(old) || old(1).bytes ~= files(i).bytes || old(1).datenum < files(i).datenum
+                targetFolder = fileparts(target);
+                if ~isfolder(targetFolder)
+                    mkdir(targetFolder);
+                end
+                copyfile(source, target);
+            end
+        end
+    catch err
+        fprintf('   Could not copy the results to %s: %s\n', dst, err.message);
     end
 end
