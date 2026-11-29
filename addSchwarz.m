@@ -2,11 +2,11 @@
     addSchwarz.m
 %}
 
-function [u, i] = addSchwarz(A, b, Jk, tol, maxIter, uInit, omega)
-% [u, i] = addSchwarz(A, b, Jk, tol, maxIter, uInit, omega) solves the sparse
+function [u, i] = addSchwarz(A, b, Jk, tol, maxSweeps, uInit, omega)
+% [u, i] = addSchwarz(A, b, Jk, tol, maxSweeps, uInit, omega) solves the sparse
 %   linear system A*u = b by the additive Schwarz method through propagating
 %   residuals. Given a relative residual tolerance tol, a maximum number
-%   of FULL Schwarz iterations maxIter, an initial guess to the solution
+%   of FULL Schwarz sweeps maxSweeps, an initial guess to the solution
 %   uInit, and a relaxation parameter omega.
 %   The global unknowns are contained among K possibly overlapping
 %   subdomains: Jk{1},...,Jk{K}.
@@ -21,7 +21,7 @@ function [u, i] = addSchwarz(A, b, Jk, tol, maxIter, uInit, omega)
 %   The union of Jk{1},...,Jk{K} contains every global index in 1:N at
 %       least once
 %   tol is a real positive scalar
-%   maxIter is a positive integer
+%   maxSweeps is a positive integer
 %   uInit is a real N x 1 vector
 %   omega is a real positive scalar 
 % -----
@@ -90,7 +90,7 @@ parfor i = 1:k
 end
 
 % Additive Schwarz Algorithm in Residual Form
-for i = 1:maxIter
+for i = 1:maxSweeps
 
     % In parallel, compute each local correction independently
     parfor j = 1:k
@@ -154,19 +154,22 @@ for i = 1:maxIter
         end
     end
 
-    % For debugging purposes
-    if norm(r) <= tol * bNorm
-        fprintf('Debugging Error, how did you get here?!\n');
+    % Check for divergence due to possibly non-convergent relaxation parameter
+    % inputs, omega
+    if ~isfinite(rNorm)
+        warning(['Divergent residual at iteration %d., terminating the current' ...
+                 'additive Schwarz run.'], i);
         break;
     end
+end
 
 end
 
 % Final residual calculation and return value
 r = b - A*uIter;
-if norm(r,2) > tol * bNorm
+if norm(r,2) > tol * bNorm || ~isfinite(r)
     warning(['Did not converge within maximum number of provided ' ...
-             'iterations, maxIter.']);
+             'iterations, maxSweeps = %d.'], maxSweeps);
 end
 u = uIter;
 

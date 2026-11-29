@@ -2,11 +2,11 @@
     multSchwarz.m 
 %}
 
-function [u, i] = multSchwarz(A, b, Jk, tol, maxIter, uInit)
-% u = multSchwarz(A, b, Jk, tol, maxIter, uInit) solves the sparse
+function [u, i] = multSchwarz(A, b, Jk, tol, maxSweeps, uInit)
+% u = multSchwarz(A, b, Jk, tol, maxSweeps, uInit) solves the sparse
 %   linear system A*u = b by the multiplicative Schwarz method
 %   through propogating residuals. Given a relative residual tolerance tol,
-%   a maximum number of FULL Schwarz iterations maxIter, and an initial 
+%   a maximum number of FULL Schwarz sweeps maxSweeps, and an initial 
 %   guess to the solution uInit. The global unknowns are contained among 
 %   K possibly overlapping subdomains: Jk{1},...,Jk{K}.
 % Returns:
@@ -20,7 +20,7 @@ function [u, i] = multSchwarz(A, b, Jk, tol, maxIter, uInit)
 %   The union of Jk{1},...,Jk{K} contains every global index in 1:N at
 %       least once
 %   tol is a real positive scalar
-%   maxIter is a positive integer 
+%   maxSweeps is a positive integer 
 %   uInit is a real N x 1 vector
 % -----
 % Example Input:
@@ -74,7 +74,7 @@ end
 
 
 % Multiplicative Schwarz Algorithm in Residual Form
-for i = 1:maxIter
+for i = 1:maxSweeps
 
     % Over all k-subdomains
     for j = 1:k
@@ -126,9 +126,9 @@ end
 
 % Final residual calculation and return value
 r = b - A*uIter;
-if norm(r,2) > tol * bNorm
+if norm(r,2) > tol * bNorm || ~isfinite(r)
     warning(['Did not converge within maximum number of provided ' ...
-             'iterations, maxIter.']);
+             'iterations, maxSweeps = %d.'], maxSweeps);
 end
 u = uIter;
 
