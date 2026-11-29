@@ -47,7 +47,8 @@ cholFactors = cell(1, k);
 cholPermutations = cell(1, k);
 boundaryIndices = cell(1, k);
 
-for i = 1:k
+% In parallel, factorize
+parfor i = 1:k
     % Define once to avoid repeated memory reads
     localIndices = Jk{i};
 
