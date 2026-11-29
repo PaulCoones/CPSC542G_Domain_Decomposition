@@ -39,7 +39,7 @@
 clear; clc;
 
 %% Settings
-runName = 'geometry_comparison';   % names this run's folder and files,
+runName = 'massive_geometry_test';   % names this run's folder and files,
                                    % e.g. 'Nov_28_Overnight_Geometry_Test'
 addTimestamp = true;   % add the date and time (to the minute) to the folder name, so no run
                        % overwrites another; false: a folder of the same name is reused, its
@@ -53,7 +53,7 @@ geoms = {
     'Asymmetric T',  4, 2, 2, 2, 0.5
     'T-shape',       4, 2, 2, 2, 1
     'Rectangle',     2, 3, 2, 3, 0
-    'Two squares',   2, 2, 2, 2, 0
+    'Two squares',   2, 2, 2, 2, 0 % Inconsistent area, but for reference
     'Tall-stem T',   3, 2, 2, 3, 0.5
     'Short-stem T',  5, 2, 2, 1, 1.5
     'Wide T',        8, 1, 2, 2, 3
@@ -74,7 +74,7 @@ cgTol = 1e-10;     % tolerance for pcg and the Schwarz iterations
 maxIter = 8000;    % iteration limit for pcg and both Schwarz methods, as in Lab2DTDriver:
                    % a safety stop above what any of them needs
 omega = 0.5;       % relaxation parameter for additive Schwarz, as in Lab2DTDriver
-nRepeats = 1;      % timed runs per method; the fastest is kept
+nRepeats = 2;      % timed runs per method; the fastest is kept
 useParallel = true;   % run the parfor loops on a thread pool (Parallel Computing Toolbox)
 nThreads = 2;      % thread workers in that pool (one per subdomain), and the
                    % computational threads of pcg, substructuring and both
