@@ -14,23 +14,30 @@
 % per case so far), the summary plot (redrawn each time) and each method's
 % solution plot from visualizeMySolution, which is handed the A\b solution
 % so it doesn't solve the system again.
-% Each run gets its own folder, named by runName (with the date and time
-% added unless addTimestamp is false), holding runName.csv, the plots in
-% runName_plots and a log of everything printed (including the tables) in
-% runName_log.txt. It is written locally ('DD results' in the current
-% folder, by default), and after every case its new and changed files are
-% copied to the same folder in your MATLAB Drive.
-% MATLAB Connector uploads them, so they can be viewed in MATLAB Drive
-% online; share the parent folder once and others see every run. Without
-% MATLAB Drive only the local copy is kept. No figure window opens while it
-% runs; the summary is shown at the end.
+% Each run gets its own folder, named by runName (with the date and time,
+% to the minute, added unless addTimestamp is false), holding runName.csv,
+% the plots in runName_plots, a log of everything printed (including the
+% tables) in runName_log.txt and what visualizeMySolution prints for each
+% solution plot (the errors against A\b in several norms, residuals and
+% subdomain sizes) in runName_solution_stats.txt. It is written locally
+% ('DD results' in the current folder, by default), and after every case
+% its new and changed files are copied to the same folder in your MATLAB
+% Drive. MATLAB Connector uploads them, so they can be viewed in MATLAB
+% Drive online; share the parent folder once and others see every run.
+% Without MATLAB Drive only the local copy is kept.
+% No figure window ever opens: every figure is drawn hidden, saved (.png
+% and .fig; the .fig files open visible) and closed.
 % pcg, substructuring and both Schwarz methods run on nThreads computational
 % threads, with nThreads pool workers for the parfor loops, so each gets the
 % same cores; building the system, A\b and the plots use all of them.
+% The CSV has the same columns as Lab2DGeometryDriver's, so the two can be
+% stacked, and the functions that judge, record, save and plot the results
+% are the same in both drivers (at the end of the file).
 %
 % For each test case it reports:
-%   n (h = 1/n), the overlap m in grid layers, the study, the number of
-%   unknowns N and the number of interface unknowns NC,
+%   the geometry (domain, x1, y1, x2, y2, a), n (h = 1/n), the overlap m in
+%   grid layers, the study, the number of unknowns N and the number of
+%   interface unknowns NC,
 %   the time to build the system (A, b and the subdomains, with
 %   Lap2DTshape), once per case: every method uses that same A, so it is in
 %   its own column and in none of the methods' run times or plots,
@@ -43,8 +50,11 @@
 %   runs) and, for the Schwarz methods, the iterations. Every run time
 %   includes the method's setup: the factorizations of A\b, substructuring
 %   and the Schwarz methods, and pcg's preconditioner. Building the system
-%   and the subdomains in Lap2DTshape (the Schwarz overlap included) is not
-%   timed,
+%   and the subdomains in Lap2DTshape (the Schwarz overlap included) is part
+%   of no method's run time,
+%   for pcg and each method, the true relative residual ||b - A*u|| / ||b||
+%   and a status (1 converged: residual within cgTol and, for pcg, flag 0;
+%   0 not converged; -1 failed), and pcg's flag,
 %   the peak memory of the MATLAB process while each step ran (building
 %   the system, A\b, pcg with its preconditioner, substructuring and each
 %   Schwarz method), in GB. It includes everything MATLAB held at the time,
@@ -87,6 +97,7 @@ cases = [
     256,    2,         2
 ];
 
+domainName = 'T-shape';   % this geometry's name in the CSV's domain column
 x1 = 4;
 y1 = 2;
 x2 = 2;
@@ -112,7 +123,6 @@ saveCSV      = true;       % write the results table to runName.csv after every 
 makePlots    = true;       % plot run time, error and peak memory against n for each study
 memBudgetGB  = 29;         % memory budget, drawn on the memory plot
 visualize    = true;       % plot each method's solution with visualizeMySolution
-closePlots   = true;       % close each solution figure once it is saved
 plotFormats  = {'png', 'fig'};   % file types each figure is saved as
 localRoot    = '';         % local folder for each run's results; '' = 'DD results' in the current folder
 resultsRoot  = '';         % MATLAB Drive folder they are copied to; '' = 'DD results' in your MATLAB Drive
@@ -161,6 +171,7 @@ end
 csvFile = fullfile(runDir, [runName '.csv']);
 plotDir = fullfile(runDir, [runName '_plots']);
 logFile = fullfile(runDir, [runName '_log.txt']);
+statsFile = fullfile(runDir, [runName '_solution_stats.txt']);
 if saveCSV
     csvFolder = fileparts(csvFile);
     if ~isempty(csvFolder) && ~isfolder(csvFolder)
@@ -227,13 +238,11 @@ else
 end
 
 %% Run the study
-nCases   = size(cases, 1);
-colNames = {'n', 'm', 'h', 'study', 'N', 'NC', 'time_build', 'mem_build', ...
-            'time_direct', 'mem_direct', ...
-            'err_pcg', 'time_pcg', 'iters_pcg', 'mem_pcg', ...
-            'err_Substructuring', 'time_Substructuring', 'mem_Substructuring', ...
-            'err_multSchwarz', 'time_multSchwarz', 'iters_multSchwarz', 'mem_multSchwarz', ...
-            'err_addSchwarz', 'time_addSchwarz', 'iters_addSchwarz', 'mem_addSchwarz'};
+nCases    = size(cases, 1);
+domainCol = repmat({domainName}, nCases, 1);   % the CSV's 'domain' column
+% The same columns as Lab2DGeometryDriver's CSV (see csvColumns), after the
+% text column 'domain', so the two CSVs can be stacked
+colNames = csvColumns();
 col = cell2struct(num2cell(1:numel(colNames)), colNames, 2);   % col.time_pcg = that column's index
 res = nan(nCases, numel(colNames));
 memCols = [col.mem_build, col.mem_direct, col.mem_pcg, col.mem_Substructuring, ...
@@ -263,7 +272,8 @@ hdr2 = [ctr('n', 5) ' ' ctr('m', 5) ' ' ctr('h', 9) ' ' ctr('N', 9) ' ' ctr('NC'
         ' | ' ctr('GB', 6) ' | ' ctr('done', 5)];
 tableHead = sprintf('%s\n%s\n%s\n', hdr1, hdr2, repmat('-', 1, numel(hdr2)));
 fprintf(['\nerr = ||u - A\\b|| / ||A\\b||; times in seconds (setup included), fastest of %d runs; peak = the most ' ...
-         'memory MATLAB used in the case\n(the peak of each step is in the CSV); done = the ' ...
+         'memory MATLAB used in the case\n(the peak of each step, and each method''s residual ' ...
+         'and status, are in the CSV); done = the ' ...
          'clock time each row finished; started at %s\n\n'], ...
         nRepeats, char(datetime('now', 'Format', 'HH:mm')));
 fprintf('%s', tableHead);
@@ -281,7 +291,8 @@ for t = 1:nCases
     if ~isempty(prev)
         res(t, :) = res(prev, :);   % same configuration as an earlier row
     else
-        res(t, [col.n, col.m, col.h, col.study]) = [n, m, h, cases(t, 3)];
+        res(t, [col.x1, col.y1, col.x2, col.y2, col.a, col.n, col.m, col.h, col.study]) = ...
+            [x1, y1, x2, y2, a, n, m, h, cases(t, 3)];
 
         % Build the system, once for every method
         resetMem();
@@ -323,13 +334,18 @@ for t = 1:nCases
         resetMem();
         try
             [out, tPcg] = timeRuns(@() icholPcg(A, b, cgTol, maxIter), 4, nRepeats);
-            res(t, [col.err_pcg, col.time_pcg, col.iters_pcg]) = ...
-                [relError(out{1}, uRef), tPcg, out{4}];
+            [relErr, relRes, status] = assessSolution(out{1}, uRef, A, b, cgTol, out{2});
+            res(t, [col.err_pcg, col.time_pcg, col.iters_pcg, col.relres_pcg, ...
+                    col.status_pcg, col.flag_pcg]) = [relErr, tPcg, out{4}, relRes, status, out{2}];
             if out{2} ~= 0
                 notes{end + 1} = sprintf('pcg stopped with flag %d after %d iterations', ...
                                          out{2}, out{4});
+            elseif status ~= 1
+                notes{end + 1} = sprintf(['pcg did not pass the convergence checks: ' ...
+                                          'relative residual %.1e'], relRes);
             end
         catch err
+            res(t, col.status_pcg) = -1;
             notes{end + 1} = sprintf('pcg failed: %s', err.message);
         end
         clear out
@@ -339,10 +355,19 @@ for t = 1:nCases
         resetMem();
         try
             [out, tRun] = timeRuns(@() Substructuring(A, b, {I1, I2}, Gamma, false), 1, nRepeats);
-            res(t, [col.err_Substructuring, col.time_Substructuring]) = ...
-                [relError(out{1}, uRef), tRun];
-            sol{1} = out{1};
+            [relErr, relRes, status] = assessSolution(out{1}, uRef, A, b, cgTol, 0);
+            res(t, [col.err_Substructuring, col.time_Substructuring, ...
+                    col.relres_Substructuring, col.status_Substructuring]) = ...
+                [relErr, tRun, relRes, status];
+            if status ~= 1
+                notes{end + 1} = sprintf(['Substructuring did not pass the convergence ' ...
+                                          'checks: relative residual %.1e'], relRes);
+            end
+            if status ~= -1
+                sol{1} = out{1};
+            end
         catch err
+            res(t, col.status_Substructuring) = -1;
             notes{end + 1} = sprintf('Substructuring failed: %s', err.message);
         end
         res(t, col.mem_Substructuring) = memPeak();
@@ -357,16 +382,20 @@ for t = 1:nCases
             resetMem();
             try
                 [out, tRun] = timeRuns(schwarz{k}, 2, nRepeats);
-                res(t, [col.(['err_' tag]), col.(['time_' tag]), col.(['iters_' tag])]) = ...
-                    [relError(out{1}, uRef), tRun, out{2}];
-                relRes = norm(b - A*out{1}) / norm(b);
-                if relRes > cgTol
+                [relErr, relRes, status] = assessSolution(out{1}, uRef, A, b, cgTol, 0);
+                res(t, [col.(['err_' tag]), col.(['time_' tag]), col.(['iters_' tag]), ...
+                        col.(['relres_' tag]), col.(['status_' tag])]) = ...
+                    [relErr, tRun, out{2}, relRes, status];
+                if status ~= 1
                     notes{end + 1} = sprintf(['%s did not reach the tolerance: relative ' ...
                                               'residual %.1e after %d iterations'], ...
                                              methodLabels{k + 1}, relRes, out{2}); %#ok<SAGROW>
                 end
-                sol{k + 1} = out{1};
+                if status ~= -1
+                    sol{k + 1} = out{1};
+                end
             catch err
+                res(t, col.(['status_' tag])) = -1;
                 notes{end + 1} = sprintf('%s failed: %s', methodLabels{k + 1}, err.message); %#ok<SAGROW>
             end
             res(t, col.(['mem_' tag])) = memPeak();
@@ -384,14 +413,7 @@ for t = 1:nCases
 
     % Save the results so far before going on to the next case. A failed
     % save is reported but doesn't stop the run.
-    results = array2table(res(1:t, :), 'VariableNames', colNames);
-    if saveCSV
-        try
-            writetable(results, csvFile);
-        catch err
-            fprintf('   Could not write %s: %s\n', csvFile, err.message);
-        end
-    end
+    results = checkpoint(csvFile, saveCSV, domainCol, res, colNames, t);
     if makePlots
         try
             if ~isgraphics(figSum)      % recreate it if it was closed
@@ -404,32 +426,18 @@ for t = 1:nCases
         end
     end
 
-    % This case's solution plots, also saved before the next case
+    % This case's solution plots, also saved before the next case. What
+    % visualizeMySolution prints goes to the solution stats file, so the
+    % table continues uninterrupted.
     if built && visualize && ~isempty(uRef) && ~all(cellfun(@isempty, sol))
         reference = struct('uDirect', uRef, 'directSolveTime', res(t, col.time_direct));
         for k = 1:numel(methodTags)
-            if isempty(sol{k})
-                continue                % this method failed on this case
-            end
-            fprintf('\n========== %s, n = %d, m = %g ==========\n', methodLabels{k}, n, m);
-            try
-                [fig, stats] = visualizeMySolution(sol{k}, A, b, I1, I2, Gamma, J1, J2, ...
-                                                   x1, y1, x2, y2, a, n, m, c, sourceFcn, ...
-                                                   [], [], [], [], [], reference);
-                fig.Name = sprintf('%s, n = %d, m = %g', methodLabels{k}, n, m);
-                sgtitle(fig, sprintf('%s: %s, n = %d, m = %g (N = %d)', methodLabels{k}, ...
-                                     stats.domainType, n, m, stats.numUnknowns), ...
-                        'FontSize', 16, 'FontWeight', 'bold');
-                saveFigure(fig, plotDir, sprintf('n%03d_m%g_%s', n, m, methodTags{k}), ...
-                           plotFormats);
-                if closePlots
-                    close(fig);
-                end
-            catch err
-                fprintf('Case %d, %s: plotting failed: %s\n', t, methodLabels{k}, err.message);
+            if ~isempty(sol{k})         % empty: this method failed on this case
+                plotSolution(sol{k}, A, b, I1, I2, Gamma, J1, J2, x1, y1, x2, y2, a, n, m, c, ...
+                             sourceFcn, reference, methodLabels{k}, domainName, plotDir, ...
+                             sprintf('n%03d_m%g_%s', n, m, methodTags{k}), plotFormats, statsFile);
             end
         end
-        fprintf('\n%s', tableHead);     % the table continues below
     end
 
     % Copy this case's new and changed files (CSV, log, plots) to MATLAB Drive
@@ -438,7 +446,7 @@ for t = 1:nCases
 end
 
 %% Final table (the CSV and plots were already saved after every case)
-results = array2table(res, 'VariableNames', colNames);
+results = checkpoint(csvFile, saveCSV, domainCol, res, colNames, nCases);
 fprintf('\n');
 disp(results)
 if saveCSV
@@ -447,8 +455,11 @@ end
 if makePlots || visualize
     fprintf('Figures are in %s\n', plotDir);
 end
+if visualize
+    fprintf('What visualizeMySolution printed for each plot is in %s\n', statsFile);
+end
 if makePlots && isgraphics(figSum)
-    figSum.Visible = 'on';              % show the final summary
+    close(figSum);                      % saved after every case, never shown
 end
 
 fprintf('\nTotal time: %.2f h. All results for this run are in %s\n', toc(tAll)/3600, runDir);
@@ -458,7 +469,7 @@ end
 diary off
 copyToDrive(runDir, driveDir);          % the finished log
 
-%% Local functions
+%% Local functions of this driver
 
 function [out, tBest] = timeRuns(fun, nOut, nRepeats)
 % Runs fun nRepeats times; returns its nOut outputs (from the last run)
@@ -477,74 +488,6 @@ function [x, flag, relres, iter] = icholPcg(A, b, tol, maxit)
 % cost is part of pcg's run time.
     L = ichol(A, struct('type', 'ict', 'droptol', 1e-3));
     [x, flag, relres, iter] = pcg(A, b, tol, maxit, L, L');
-end
-
-function e = relError(u, uRef)
-% ||u - uRef|| / ||uRef||, or NaN when there is no reference.
-    if isempty(uRef)
-        e = NaN;
-    else
-        e = norm(u - uRef) / norm(uRef);
-    end
-end
-
-function ok = resetPeakMemory()
-% Resets the peak memory of this MATLAB process (VmHWM in /proc/self/status)
-% to its current memory use, so that peakMemoryGB reports the peak from
-% here on. Needs Linux 4.0 or later; returns false where that isn't possible.
-    ok = false;
-    fid = fopen('/proc/self/clear_refs', 'w');
-    if fid < 0
-        return
-    end
-    fprintf(fid, '5');
-    ok = fclose(fid) == 0;
-end
-
-function gb = peakMemoryGB()
-% Peak memory of this MATLAB process since the last resetPeakMemory, in GB
-% as Linux reports it (1 GB = 1024^3 bytes); NaN where it can't be read.
-    gb = NaN;
-    fid = fopen('/proc/self/status', 'r');
-    if fid < 0
-        return
-    end
-    status = fread(fid, Inf, '*char')';
-    fclose(fid);
-    tok = regexp(status, 'VmHWM:\s*(\d+)', 'tokens', 'once');
-    if ~isempty(tok)
-        gb = str2double(tok{1}) / 2^20;     % the file gives kB
-    end
-end
-
-function copyToDrive(src, dst)
-% Copies every file under the folder src to the same place under dst,
-% skipping files that dst already has with the same size and a time no
-% older. Does nothing when dst is empty; a failed copy is reported but
-% doesn't stop the run.
-    if isempty(dst)
-        return
-    end
-    try
-        top = dir(src);
-        srcPath = top(1).folder;            % src as dir writes it
-        files = dir(fullfile(src, '**', '*'));
-        files = files(~[files.isdir]);
-        for i = 1:numel(files)
-            source = fullfile(files(i).folder, files(i).name);
-            target = fullfile(dst, extractAfter(source, [srcPath filesep]));
-            old = dir(target);
-            if isempty(old) || old(1).bytes ~= files(i).bytes || old(1).datenum < files(i).datenum
-                targetFolder = fileparts(target);
-                if ~isfolder(targetFolder)
-                    mkdir(targetFolder);
-                end
-                copyfile(source, target);
-            end
-        end
-    catch err
-        fprintf('   Could not copy the results to %s: %s\n', dst, err.message);
-    end
 end
 
 function fig = hiddenFigure(varargin)
@@ -619,20 +562,240 @@ function logAxes(ax, x, yLab, ttl)
     title(ax, ttl);
 end
 
+%% Local functions shared by Lab2DTDriver and Lab2DGeometryDriver
+% The functions from here to the end of the file are the same in both
+% drivers. Keep the two copies identical, so that both drivers judge,
+% record, save and plot their results the same way.
+
+function names = csvColumns()
+% The numeric columns of the results CSV, after the text column 'domain'
+% (the geometry's name). Both drivers write exactly these columns, so their
+% CSVs can be stacked:
+%   x1, y1, x2, y2, a        the geometry, as passed to Lap2DTshape
+%   n, m, h, study           the grid (h = 1/n), the Schwarz overlap in grid
+%                            layers and its rule (1: m = overlap*n, 2: m = 2)
+%   N, NC                    the numbers of unknowns and interface unknowns
+%   time_build, mem_build    building the system with Lap2DTshape
+%   time_direct, mem_direct  the direct solve A\b, the reference
+%   per method               err (relative to A\b), time (setup included),
+%                            iters (iterative methods only), mem, relres
+%                            (true relative residual) and status (1
+%                            converged, 0 not converged, -1 failed);
+%                            flag_pcg is pcg's flag
+% Times are in seconds; memory is the peak of the MATLAB process in GB.
+    names = {'x1', 'y1', 'x2', 'y2', 'a', 'n', 'm', 'h', 'study', 'N', 'NC', ...
+             'time_build', 'mem_build', 'time_direct', 'mem_direct', ...
+             'err_pcg', 'time_pcg', 'iters_pcg', 'mem_pcg', ...
+             'relres_pcg', 'status_pcg', 'flag_pcg', ...
+             'err_Substructuring', 'time_Substructuring', 'mem_Substructuring', ...
+             'relres_Substructuring', 'status_Substructuring', ...
+             'err_multSchwarz', 'time_multSchwarz', 'iters_multSchwarz', 'mem_multSchwarz', ...
+             'relres_multSchwarz', 'status_multSchwarz', ...
+             'err_addSchwarz', 'time_addSchwarz', 'iters_addSchwarz', 'mem_addSchwarz', ...
+             'relres_addSchwarz', 'status_addSchwarz'};
+end
+
+function results = checkpoint(csvFile, saveCSV, domainCol, res, colNames, t)
+% The first t rows of the results as a table (the text column 'domain',
+% then the numeric columns of res) and, if saveCSV, written to csvFile:
+% first to a temporary file, which then replaces csvFile, so the CSV is
+% never left half-written. A failed write is reported but doesn't stop
+% the run.
+    rows = 1:t;
+    results = [table(domainCol(rows), 'VariableNames', {'domain'}), ...
+               array2table(res(rows, :), 'VariableNames', colNames)];
+    if ~saveCSV
+        return
+    end
+    tmp = [tempname(fileparts(csvFile)) '.csv'];
+    try
+        writetable(results, tmp);
+        [ok, msg] = movefile(tmp, csvFile, 'f');
+        if ~ok
+            error('%s', msg);
+        end
+    catch err
+        fprintf('   Could not write %s: %s\n', csvFile, err.message);
+        if isfile(tmp)
+            delete(tmp);
+        end
+    end
+end
+
+function [relErr, relres, status] = assessSolution(u, uRef, A, b, tol, flag)
+% How good a solution u of A*u = b is:
+%   relErr = ||u - uRef||_2 / ||uRef||_2, the error relative to the direct
+%            solve uRef (NaN without one),
+%   relres = ||b - A*u||_2 / ||b||_2, the true relative residual (absolute
+%            when b = 0),
+%   status = 1 converged (relres <= tol, and flag == 0, where flag is
+%            pcg's flag and 0 for the other methods), 0 not converged,
+%            -1 not a finite real vector of the right size (relErr and
+%            relres are then NaN).
+    relErr = NaN;
+    relres = NaN;
+    status = -1;
+    if ~(isnumeric(u) && isreal(u) && numel(u) == numel(b) && all(isfinite(u(:))))
+        return
+    end
+    u = u(:);
+    bNorm = norm(b, 2);
+    if bNorm == 0
+        bNorm = 1;
+    end
+    relres = norm(b - A*u, 2) / bNorm;
+    status = double(relres <= tol && flag == 0);
+    if ~isempty(uRef)
+        relErr = norm(u - uRef, 2) / norm(uRef, 2);
+    end
+end
+
+function plotSolution(u, A, b, I1, I2, Gamma, J1, J2, x1, y1, x2, y2, a, n, m, c, ...
+                      sourceFcn, reference, label, domainName, folder, fileName, ...
+                      formats, statsFile)
+% Plots one method's solution u with visualizeMySolution (reference holds
+% the A\b solution and its run time, so it isn't solved again), saves the
+% figure in folder as fileName.<format> and closes it; the figure is
+% hidden the whole time. What visualizeMySolution prints is added to
+% statsFile under a heading, instead of going to the console and the log.
+% A failure is reported but doesn't stop the run, and any figure it left
+% behind is closed.
+    oldFigures = findall(groot, 'Type', 'figure');
+    try
+        [fig, stats, printed] = visualizeQuietly(u, A, b, I1, I2, Gamma, J1, J2, ...
+                                                 x1, y1, x2, y2, a, n, m, c, sourceFcn, ...
+                                                 [], [], [], [], [], reference);
+        appendText(statsFile, sprintf('\n========== %s: %s, n = %d, m = %g ==========\n%s', ...
+                                      label, domainName, n, m, printed));
+        fig.Name = sprintf('%s: %s, n = %d, m = %g', label, domainName, n, m);
+        sgtitle(fig, sprintf('%s: %s, n = %d, m = %g (N = %d)', label, domainName, n, m, ...
+                             stats.numUnknowns), 'FontSize', 16, 'FontWeight', 'bold');
+        saveFigure(fig, folder, fileName, formats);
+    catch err
+        fprintf('   %s, %s, n = %d: plotting failed: %s\n', label, domainName, n, err.message);
+    end
+    newFigures = findall(groot, 'Type', 'figure');
+    for i = 1:numel(newFigures)
+        if ~any(newFigures(i) == oldFigures)
+            closeIfValid(newFigures(i));
+        end
+    end
+end
+
+function [fig, stats, printed] = visualizeQuietly(varargin)
+% Calls visualizeMySolution(varargin{:}) and returns what it prints as
+% text, instead of printing it.
+    fig = [];
+    stats = [];
+    printed = evalc('[fig, stats] = visualizeMySolution(varargin{:});');
+end
+
+function appendText(file, txt)
+% Adds txt to the end of file; a failed write is reported but doesn't stop
+% the run.
+    fid = fopen(file, 'a');
+    if fid < 0
+        fprintf('   Could not write %s\n', file);
+        return
+    end
+    fprintf(fid, '%s', txt);
+    fclose(fid);
+end
+
 function saveFigure(fig, folder, name, formats)
-% Saves fig in folder as name.<ext> for each extension in formats:
-% 'fig' writes a MATLAB figure file, and any other extension (png, jpg,
-% pdf, ...) goes through exportgraphics. The figures are drawn hidden, and
-% a .fig file keeps that, so before saving one the figure gets a CreateFcn
-% that shows it when the file is opened. Set on an existing figure, a
-% CreateFcn doesn't run, so nothing appears now.
+% Saves fig in folder as name.<ext> for each extension in formats: 'fig'
+% writes a MATLAB figure file, and any other extension (png, jpg, pdf, ...)
+% goes through exportgraphics. Each file is written to a temporary name and
+% then moved into place, so it is never left half-written. The figure
+% stays hidden: before a .fig file is written, the figure gets a CreateFcn
+% that shows it when the file is opened later (set on an existing figure, a
+% CreateFcn doesn't run, so nothing appears now).
+    drawnow;
     for i = 1:numel(formats)
         file = fullfile(folder, [name '.' formats{i}]);
-        if strcmpi(formats{i}, 'fig')
-            set(fig, 'CreateFcn', 'set(gcbo,''Visible'',''on'')');
-            savefig(fig, file);
-        else
-            exportgraphics(fig, file, 'Resolution', 150);
+        tmp  = [tempname(folder) '.' formats{i}];
+        try
+            if strcmpi(formats{i}, 'fig')
+                set(fig, 'CreateFcn', 'set(gcbo,''Visible'',''on'')');
+                savefig(fig, tmp);
+            else
+                exportgraphics(fig, tmp, 'Resolution', 150);
+            end
+            [ok, msg] = movefile(tmp, file, 'f');
+            if ~ok
+                error('Could not save %s: %s', file, msg);
+            end
+        catch err
+            if isfile(tmp)
+                delete(tmp);
+            end
+            rethrow(err);
         end
+    end
+end
+
+function closeIfValid(fig)
+% Closes fig if it is still an open figure.
+    if ~isempty(fig) && isgraphics(fig, 'figure')
+        close(fig);
+    end
+end
+
+function ok = resetPeakMemory()
+% Resets the peak memory of this MATLAB process (VmHWM in /proc/self/status)
+% to its current memory use, so that peakMemoryGB reports the peak from
+% here on. Needs Linux 4.0 or later; returns false where that isn't possible.
+    ok = false;
+    fid = fopen('/proc/self/clear_refs', 'w');
+    if fid < 0
+        return
+    end
+    fprintf(fid, '5');
+    ok = fclose(fid) == 0;
+end
+
+function gb = peakMemoryGB()
+% Peak memory of this MATLAB process since the last resetPeakMemory, in GB
+% as Linux reports it (1 GB = 1024^3 bytes); NaN where it can't be read.
+    gb = NaN;
+    fid = fopen('/proc/self/status', 'r');
+    if fid < 0
+        return
+    end
+    status = fread(fid, Inf, '*char')';
+    fclose(fid);
+    tok = regexp(status, 'VmHWM:\s*(\d+)', 'tokens', 'once');
+    if ~isempty(tok)
+        gb = str2double(tok{1}) / 2^20;     % the file gives kB
+    end
+end
+
+function copyToDrive(src, dst)
+% Copies every file under the folder src to the same place under dst,
+% skipping files that dst already has with the same size and a time no
+% older. Does nothing when dst is empty; a failed copy is reported but
+% doesn't stop the run.
+    if isempty(dst)
+        return
+    end
+    try
+        top = dir(src);
+        srcPath = top(1).folder;            % src as dir writes it
+        files = dir(fullfile(src, '**', '*'));
+        files = files(~[files.isdir]);
+        for i = 1:numel(files)
+            source = fullfile(files(i).folder, files(i).name);
+            target = fullfile(dst, extractAfter(source, [srcPath filesep]));
+            old = dir(target);
+            if isempty(old) || old(1).bytes ~= files(i).bytes || old(1).datenum < files(i).datenum
+                targetFolder = fileparts(target);
+                if ~isfolder(targetFolder)
+                    mkdir(targetFolder);
+                end
+                copyfile(source, target);
+            end
+        end
+    catch err
+        fprintf('   Could not copy the results to %s: %s\n', dst, err.message);
     end
 end
