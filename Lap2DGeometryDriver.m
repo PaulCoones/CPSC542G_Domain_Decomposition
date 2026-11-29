@@ -32,6 +32,9 @@
 % Compatible with the latest 925-line visualizeMySolution supplied
 % on 2026-11-28: 23 inputs, 3 outputs, explicit axes, invisible figures.
 % The visualizer itself is not modified by this driver.
+% The source is centred on the middle of the interface, (a + x2/2, y1), and
+% every iterative method (pcg and both Schwarz methods) starts from a zero
+% initial guess.
 
 clear; clc;
 
@@ -42,24 +45,29 @@ addTimestamp = true;   % add the date and time (to the minute) to the folder nam
                        % overwrites another; false: a folder of the same name is reused, its
                        % CSV and plots are overwritten and its logs are added to
 
-% Each row is {name, x1, y1, x2, y2, a}.
+% Each row is {name, x1, y1, x2, y2, a}. Every geometry has area 12 and an
+% interface of length 2, except the two squares (area 8). a = 0.5 and 1.5
+% need the Lap2DTshape that allows a non-integer a (with n*a whole).
 geoms = {
-    'Square',        4, 2, 4, 2, 0
     'L-shape',       4, 2, 2, 2, 0
+    'Asymmetric T',  4, 2, 2, 2, 0.5
     'T-shape',       4, 2, 2, 2, 1
-    'Asymmetric T',  5, 2, 2, 2, 1
-    'Narrow T',      5, 2, 1, 2, 2
+    'Rectangle',     2, 3, 2, 3, 0
+    'Two squares',   2, 2, 2, 2, 0
+    'Tall-stem T',   3, 2, 2, 3, 0.5
+    'Short-stem T',  5, 2, 2, 1, 1.5
+    'Wide T',        8, 1, 2, 2, 3
 };
 
-% The cases run smallest n first, every geometry at each n. The largest
-% domain, the Square (about 16n^2 unknowns), has 16.8 million unknowns at
-% n = 1024, fewer than the largest case of Lab2DTDriver (the T-shape at
-% n = 1280), so it fits the same memory budget; no geometry fits at 2048.
-nList = [16 32 64 128 256 512 1024];
+% Every geometry is run at one n before the next n starts, smallest n
+% first. Each geometry has about 12n^2 unknowns (the two squares 8n^2):
+% about 19.7 million at n = 1280, the size of Lab2DTDriver's largest case,
+% which fits the 29 GB memory budget.
+nList = [16 32 64 128 256 512 768 1024 1152 1280];
 overlap = 0.25;    % m = overlap*n grid layers, as in study 1 of Lab2DTDriver
 peak = 1;
 width = 1;
-sourceOnInterface = false;
+sourceOnInterface = true;   % centre the source on the middle of the interface, (a + x2/2, y1)
 c = 1;             % Dirichlet value on the outer boundary
 
 cgTol = 1e-10;     % tolerance for pcg and the Schwarz iterations
@@ -482,6 +490,7 @@ function domainAxis(ax,domainNames)
 % One tick per geometry, labelled with its name, plus grid and box.
     xticks(ax,1:numel(domainNames));
     xticklabels(ax,domainNames);
+    xtickangle(ax,45);                      % eight names don't fit side by side
     xlim(ax,[0.5,numel(domainNames)+0.5]);
     grid(ax,'on'); box(ax,'on');
 end
@@ -526,7 +535,7 @@ function [u,iter,flag] = solveICCG(A,b,tol,maxIter,opts)
 % pcg with an incomplete Cholesky preconditioner, built here so that its
 % cost is part of pcg's run time.
     L = ichol(A,opts);
-    [u,flag,~,iter] = pcg(A,b,tol,maxIter,L,L');
+    [u,flag,~,iter] = pcg(A,b,tol,maxIter,L,L',zeros(size(b)));   % zero initial guess
 end
 
 function sourceFcn = makeSource(x1,y1,x2,a,peak,width,onInterface)
