@@ -59,9 +59,9 @@ exteriorCorrections = cell(1, k);
 % unknown var
 % Note: These values are important for calculating the change in residual
 % after every iteration on k subdomains
-membership = zeros(size(b));
+occupancy = zeros(size(b));
 for i = 1:k
-    membership(Jk{i}) = membership(Jk{i}) + 1;
+    occupancy(Jk{i}) = occupancy(Jk{i}) + 1;
 end
 
 % In parallel, factorize A into local subdomain matrices A_i and more
@@ -126,7 +126,7 @@ for i = 1:maxSweeps
     % Record residual change within each subdomain
     % Which accounts for all local contributions before looking at
     % coupling with the bounding exterior
-    deltaR = -membership .* r; 
+    deltaR = -occupancy .* r; 
     
     % Accumulate the corrections over all subdomains
     for j = 1:k
