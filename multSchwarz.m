@@ -115,20 +115,13 @@ for i = 1:maxSweeps
             break;
         end
     end
-
-    % For debugging purposes
-    if norm(r) <= tol * bNorm
-        fprintf('Debugging Error, how did you get here?!\n');
-        break;
-    end
-
 end
 
 % Final residual calculation and return value
 r = b - A*uIter;
-if norm(r,2) > tol * bNorm || ~isfinite(r)
-    warning(['Did not converge within maximum number of provided ' ...
-             'iterations, maxSweeps = %d.'], maxSweeps);
+if norm(r,2) > tol * bNorm || any(~isfinite(r))
+    warning(['Did not converge (or diverged) within maximum number of ' ...
+        'provided iterations, maxSweeps = %d.'], maxSweeps);
 end
 u = uIter;
 

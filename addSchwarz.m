@@ -156,20 +156,18 @@ for i = 1:maxSweeps
 
     % Check for divergence due to possibly non-convergent relaxation parameter
     % inputs, omega
-    if ~isfinite(rNorm)
+    if ~all(isfinite(r))
         warning(['Divergent residual at iteration %d., terminating the current' ...
                  'additive Schwarz run.'], i);
         break;
     end
 end
 
-end
-
 % Final residual calculation and return value
 r = b - A*uIter;
-if norm(r,2) > tol * bNorm || ~isfinite(r)
-    warning(['Did not converge within maximum number of provided ' ...
-             'iterations, maxSweeps = %d.'], maxSweeps);
+if norm(r,2) > tol * bNorm || any(~isfinite(r))
+    warning(['Did not converge (or diverged) within maximum number of ' ...
+            'provided iterations, maxSweeps = %d.'], maxSweeps);
 end
 u = uIter;
 
