@@ -73,7 +73,7 @@
 clear; clc;
 
 %% Settings
-runName      = 'mesh_refinement_test';   % names this run's folder and files,
+runName      = 'MASSIVE_mesh_refinement_test';   % names this run's folder and files,
                                     % e.g. 'Nov_27_Overnight_Final_Mesh_Test'
 addTimestamp = true;       % add the date and time to the folder name, so no run overwrites
                            % another; false: a folder of the same name is reused, its CSV
@@ -85,16 +85,30 @@ addTimestamp = true;       % add the date and time to the folder name, so no run
 % a failure there can't block the others.
 overlap = 0.25;     % study 1: m = overlap*n grid layers (study 2: m = 2)
 cases = [
-     16,   16*overlap, 1
-     16,    2,         2
-     32,   32*overlap, 1
-     32,    2,         2
-     64,   64*overlap, 1
-     64,    2,         2
-    128,  128*overlap, 1
-    128,    2,         2
-    256,  256*overlap, 1
-    256,    2,         2
+      16,    16*overlap,  1
+      16,     2,          2
+      32,    32*overlap,  1
+      32,     2,          2
+      64,    64*overlap,  1
+      64,     2,          2
+     128,   128*overlap,  1
+     128,     2,          2
+     256,   256*overlap,  1
+     256,     2,          2
+     340,   340*overlap,  1
+     340,     2,          2
+     512,   512*overlap,  1
+     512,     2,          2
+     684,   684*overlap,  1
+     684,     2,          2
+     768,   768*overlap,  1
+     768,     2,          2
+    1024,  1024*overlap,  1
+    1024,     2,          2
+    1152,  1152*overlap,  1
+    1152,     2,          2
+    1280,  1280*overlap,  1
+    1280,     2,          2
 ];
 
 domainName = 'T-shape';   % this geometry's name in the CSV's domain column
@@ -113,7 +127,7 @@ maxIter      = 8000;       % iteration limit for pcg and both Schwarz methods: a
                            % above what any of them needs (additive Schwarz with m = 2
                            % needs about 5,600 at n = 1280)
 omega        = 0.5;        % relaxation parameter for additive Schwarz
-nRepeats     = 1;          % timed runs per method; the fastest is kept
+nRepeats     = 2;          % timed runs per method; the fastest is kept
 useParallel  = true;       % run the parfor loops on a thread pool (Parallel Computing Toolbox)
 nThreads     = 2;          % thread workers in that pool (one per subdomain), and the
                            % computational threads of pcg, substructuring and both
