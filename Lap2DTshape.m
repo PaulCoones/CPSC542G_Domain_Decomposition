@@ -69,16 +69,19 @@ arguments
     y1 (1,1) double {mustBePositive, mustBeInteger} = 2
     x2 (1,1) double {mustBePositive, mustBeInteger} = min(2, x1)
     y2 (1,1) double {mustBePositive, mustBeInteger} = 2
-    a  (1,1) double {mustBeNonnegative, mustBeInteger} = floor((x1-x2) / 2)
+    a  (1,1) double {mustBeNonnegative, mustBeFinite} = floor((x1-x2) / 2)
     n  (1,1) double {mustBePositive, mustBeInteger} = 16
     sourceFcn (1,1) function_handle = @(x,y) 1
     c  (1,1) double {mustBeReal, mustBeFinite} = 0
     m  (1,1) double {mustBeNonnegative, mustBeInteger} = 0
 end
 
-% Geometric assertion so that subdomain 1 and subdomain 2 are fully attached
+% Geometric assertion so that subdomain 1 and 2 are "fully attached"
 assert(a+x2 <= x1, ['Subdomain 2 must lie within the x-dimensional ' ...
                     'extent of Subdomain 1.']);
+assert(abs(n*a - round(n*a)) < 1e-9, ...
+    ['n*a must be a whole number, so ' ...
+     'that subdomain 2 starts on a grid line.']);
 
 % Determine number of intervals for each dimension of each subdomain.
 h = 1/n;            % Uniform grid spacing        
@@ -86,7 +89,7 @@ nx1 = n*x1;         % Number of intervals in x-dim for subdomain 1
 ny1 = n*y1;
 nx2 = n*x2;
 ny2 = n*y2;         % Number of intervals in y-dim for subdomain 2
-na = n*a;           % Number of intervals until the start of subdomain 2
+na = round(n*a);    % Number of intervals until the start of subdomain 2
 
 % Ensure that both subdomains and the interface contain some unknowns.
 assert(all([nx1,ny1,nx2,ny2] >= 2), ...
