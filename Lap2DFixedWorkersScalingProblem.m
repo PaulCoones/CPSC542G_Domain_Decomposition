@@ -6,7 +6,7 @@
 %%%    CLAUDE AND CHATGPT     %%%
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-%% Lap2DScalabilityDriver.m
+%% Lap2DFixedWorkersScalingProblem.m
 % Driver script: how the methods scale with the number of subdomains k when
 % every subdomain keeps its size, so the domain and the problem grow with k
 % (fixed-worker domain growth). Each domain is a rectangle of k equal 2 x 2 squares,
@@ -238,7 +238,7 @@ if useParallel && ~isempty(ver('parallel'))
         end
         nWorkers = pool.NumWorkers;
     catch err
-        warning('Lap2DScalabilityDriver:noPool', 'Could not start a thread pool: %s', err.message);
+        warning('Lap2DFixedWorkersScalingProblem:noPool', 'Could not start a thread pool: %s', err.message);
     end
 end
 maxNumCompThreads('automatic');     % all cores, undoing any limit left from an earlier run
