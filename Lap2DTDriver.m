@@ -73,7 +73,7 @@
 clear; clc;
 
 %% Settings
-runName      = 'MASSIVE_mesh_refinement_test';   % names this run's folder and files,
+runName      = 'MASSIVE_mesh_refinement_test_homogeneousc=0';   % names this run's folder and files,
                                     % e.g. 'Nov_27_Overnight_Final_Mesh_Test'
 addTimestamp = true;       % add the date and time to the folder name, so no run overwrites
                            % another; false: a folder of the same name is reused, its CSV
@@ -107,8 +107,6 @@ cases = [
     1024,     2,          2
     1152,  1152*overlap,  1
     1152,     2,          2
-    1280,  1280*overlap,  1
-    1280,     2,          2
 ];
 
 domainName = 'T-shape';   % this geometry's name in the CSV's domain column
@@ -121,7 +119,7 @@ a = 1;
 peak = 1;
 width = 1;
 sourceFcn    = GaussSource(x1/2, y1, peak, width);   % any vectorized source term
-c            = 1;          % Dirichlet value on the outer boundary
+c            = 0;          % Dirichlet value on the outer boundary
 cgTol        = 1e-10;      % tolerance for pcg and the Schwarz iterations
 maxIter      = 8000;       % iteration limit for pcg and both Schwarz methods: a safety stop
                            % above what any of them needs (additive Schwarz with m = 2
