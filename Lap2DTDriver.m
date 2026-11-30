@@ -150,7 +150,7 @@ maxIter      = 3000;       % iteration limit for pcg and both Schwarz methods: a
                            % above what any of them needs (additive Schwarz with m = 2
                            % needs about 5,600 at n = 1280)
 omega        = 0.5;        % relaxation parameter for additive Schwarz
-nRepeats     = 2;          % timed runs per method; the fastest is kept
+nRepeats     = 1;          % timed runs per method; the fastest is kept
 useParallel  = true;       % run the parfor loops on a thread pool (Parallel Computing Toolbox)
 nThreads     = 2;          % thread workers in that pool (one per subdomain), and the
                            % computational threads of pcg, substructuring and both
