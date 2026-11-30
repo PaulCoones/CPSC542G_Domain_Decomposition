@@ -29,7 +29,7 @@
 clear; clc;
 
 %% Settings
-runName = 'omega_relaxation_test';
+runName = 'omega_relaxation_test_refined';
 addTimestamp = true;
 
 domainName = 'T-shape';
@@ -41,13 +41,12 @@ a = 1;
 
 n = 512;                  % fixed grid, h = 1/n
 overlap = 0.25;           % study 1 of Lap2DTDriver: m = overlap*n
-omegaList = [0.10 0.20 0.30 0.40 0.45 0.50 0.55 0.60 0.70 0.80 ...
-             0.85 0.90 0.925 0.95 0.975 0.99 1.00 1.01 1.05 1.10];
+omegaList = [0.71 0.72 0.73 0.74 0.745 0.75 0.755 0.76 0.77 0.78 0.79];
 peak = 1;
 width = 1;
-c = 1;
+c = 0;
 cgTol = 1e-10;
-maxIter = 8000;           % same cap as Lap2DTDriver for 0 < omega < 1
+maxIter = 5000;           % same cap as Lap2DTDriver for 0 < omega < 1
 maxIterUnstable = 1000;   % cap for omega >= 1, to limit time on these cases
 nRepeats = 3;             % fastest repetition and matching outputs
 useParallel = true;
