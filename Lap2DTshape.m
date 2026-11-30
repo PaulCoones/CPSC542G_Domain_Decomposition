@@ -18,16 +18,16 @@ function [A, b, I1, I2, Gamma, J1, J2] = Lap2DTshape(x1, y1, x2, y2, a, ...
 %   Subject to constant Dirichlet BCs with value c, and using uniform grid 
 %   spacing h=1/n. The degree of overlap between the subdomains is 
 %   quantified by m, where m = 0 implies no subdomain extends into the 
-%   interior of the other.
+%   interior of another.
 % Returns:
 %   A, a real symmetric positive definite p x p sparse finite-difference matrix 
 %       arising from a 5 point stencil
 %   b, a real p x 1 source vector
-%   I1, the global indices of the interior unknowns for subdomain 1
-%   I2, the global indices of the interior unknowns for subdomain 2
+%   I1, the global indices of the NONOVERLAPPING interior unknowns for subdomain 1
+%   I2, the global indices of the NONOVERLAPPING interior unknowns for subdomain 2
 %   Gamma, the global indices of the (shared) interface unknowns
-%   J1, the global indices of overlapping unknown for subdomain 1
-%   J2, the global indices of overlapping unknowns for subdomain 2
+%   J1, the global indices of OVERLAPPING unknown for subdomain 1
+%   J2, the global indices of OVERLAPPING unknowns for subdomain 2
 % Requires: x1, y1, x2, y2 are real positive integers
 %           a is a real integer satisfying a >= 0 and a + x2 <= x1
 %           n is a real positive integer
@@ -39,7 +39,8 @@ function [A, b, I1, I2, Gamma, J1, J2] = Lap2DTshape(x1, y1, x2, y2, a, ...
 %   sourceFcn = @(x,y) x+y;
 %   [A,b,I1,I2,Gamma,J1,J2] = ...
 %       Lap2DTshape(4,2,2,2,1,1,sourceFcn,1,1);
-% Note:
+%
+% Note that for this Example Input:
 %   Subdomain 1: [0,4] x [0,2]
 %   Subdomain 2: [1,3] x [2,4]
 %   Uniform grid spacing h = 1.
@@ -266,10 +267,10 @@ end
 A = A ./ h^2;
 
 %%%% AI Acknowledgement: To determine the overlap, we got help from
-%%%% chatGPT.
+%%%% chatGPT, as it was quite non-trivial.
 %%%%
 % If and only if m is specified, construct overlapping subdomains J1 and 
-% J2 for subsequent use in the additive and multiplicative Schwar   z methods
+% J2 for subsequent use in the additive and multiplicative Schwarz methods
 if nargout > 5
     % Initially, each overlapping subdomain consists of its
     % respective interior unknowns and the shared interface.
@@ -373,7 +374,7 @@ end
 % A1 = A(J1,J1);
 % A2 = A(J2,J2);
 % 
-% % Extract the corresponding right-hand-side vectors:
+% % Extract the right-hand-side vectors:
 % f1 = b(J1);
 % f2 = b(J2);
 
@@ -406,10 +407,8 @@ end
 %     N2 = numel(I2sets{k});
 %     N = size(A,1);
 % 
-%     % Determine the indices of all nonzero entries
 %     [r,c] = find(A);
 % 
-%     % Identify nonzero entries belonging to each block
 %     maskB1 = (r <= N1) & (c <= N1);
 % 
 %     maskB2 = (r > N1) & (r <= N1+N2) ...
@@ -420,7 +419,6 @@ end
 %     subplot(1,2,k);
 %     hold on;
 % 
-%     % Set the internal plot background to grey
 %     set(gca,'Color',grey);
 % 
 %     % Plot the nonzero entries of each block
