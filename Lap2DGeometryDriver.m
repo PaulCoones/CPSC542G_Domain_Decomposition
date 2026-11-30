@@ -68,7 +68,7 @@ overlap = 0.25;    % m = overlap*n grid layers, as in study 1 of Lab2DTDriver
 peak = 1;
 width = 1;
 sourceOnInterface = true;   % centre the source on the middle of the interface, (a + x2/2, y1)
-c = 1;             % Dirichlet value on the outer boundary
+c = 0;             % Dirichlet value on the outer boundary
 
 cgTol = 1e-10;     % tolerance for pcg and the Schwarz iterations
 maxIter = 8000;    % iteration limit for pcg and both Schwarz methods, as in Lab2DTDriver:
