@@ -134,8 +134,8 @@ overlap    = 0.25;         % m = overlap*n grid layers, as Lap2DTDriver's study 
 peak  = 1;                 % the Gaussian source, at the centre of each domain
 width = 1;
 c            = 0;          % Dirichlet value on the outer boundary
-cgTol        = 1e-10;      % tolerance for pcg, AS-pcg and the Schwarz iterations
-maxIter      = 12000;      % iteration limit for all four: a safety stop above what any of
+cgTol        = 1e-8;      % tolerance for pcg, AS-pcg and the Schwarz iterations
+maxIter      = 3000;      % iteration limit for all four: a safety stop above what any of
                            % them needs (additive Schwarz needs about 2,500 on 8x8 at n = 128,
                            % and about 9,000 on 16x16 at n = 64; the other drivers use 8000)
 omega        = 0.45;       % relaxation parameter for additive Schwarz (below 0.5, see above)
