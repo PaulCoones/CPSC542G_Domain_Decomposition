@@ -4,8 +4,8 @@
 
 function [x, flag, relres, iter] = addSchwarzPCG(A, b, Jk, tol, maxIters)
 % [x, flag, relres, iter] = addSchwarzPCG(A, b, Jk, tol, maxIters) solves
-%   the sparse linear system A*x = b by the Preconditioned Conjugate
-%   Gradient (PCG) method, using the additive Schwarz preconditioner. 
+%   the (sparse) system A*x = b using the Preconditioned Conjugate
+%   Gradient method, using the additive Schwarz preconditioner. 
 %   Given a relative residual tolerance tol and a maximum number of PCG 
 %   iterations maxIters, the initial guess is assumed to be zero 
 %   (for simplicity). The global unknowns are contained among K possibly 
