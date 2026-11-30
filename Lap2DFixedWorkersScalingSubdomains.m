@@ -149,7 +149,7 @@ useParallel  = true;       % run the parfor loops on a thread pool (Parallel Com
 nThreads     = 2;          % thread workers in that pool, and the computational threads of
                            % pcg, substructuring, both Schwarz methods and AS-pcg;
                            % A\b gets all of them (as in the other drivers)
-quickTest    = true;      % true: a quick check at n = 8
+quickTest    = false;      % true: a quick check at n = 8
 saveCSV      = true;       % write the results table to runName.csv after every case
 makePlots    = true;       % plot iterations, run times, peak memory and residuals against k
 memBudgetGB  = 29;         % memory budget, drawn on the memory plot
