@@ -144,7 +144,7 @@ c            = 0;          % Dirichlet value on the outer boundary
 cgTol        = 1e-8;      % tolerance for pcg, AS-pcg and the Schwarz iterations
 maxIter      = 3000;      % common iteration budget; large AS runs may reach this limit
 omega        = 0.45;       % relaxation parameter for additive Schwarz (below 0.5, see above)
-nRepeats     = 2;          % timed runs per method; the fastest is kept
+nRepeats     = 1;          % timed runs per method; the fastest is kept
 useParallel  = true;       % run the parfor loops on a thread pool (Parallel Computing Toolbox)
 nThreads     = 2;          % thread workers in that pool, and the computational threads of
                            % pcg, substructuring, both Schwarz methods and AS-pcg;
