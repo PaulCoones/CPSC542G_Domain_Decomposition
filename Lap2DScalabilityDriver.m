@@ -3,22 +3,25 @@
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
 %% Lap2DScalabilityDriver.m
-% Driver script: how the methods scale with the number of subdomains k and
-% with the number of workers. Each domain is a rectangle of k equal 2 x 2
-% squares, built by Lap2D_kRectangles, in six layouts (rows x columns of
-% subdomains): 1x2 (k = 2, a strip), 2x2 (4), 2x4 (8), 4x4 (16), 4x8 (32)
-% and 8x8 (64). Every layout runs at n = 64 and at n = 128, and each of
-% those cases on 1, 2, 4, 8, 16 and 24 workers, so the CSV gives both the
-% growth with k (at a fixed worker count) and the strong scaling of every
-% method (in a fixed case).
-% Running on p workers gives every method the same p cores: a thread pool
-% of p workers for the parfor loops over subdomains (in substructuring, both
-% Schwarz methods and the additive Schwarz preconditioner of AS-pcg), and p
-% computational threads for MATLAB's built-in functions (A\b, the dense
-% interface solve in substructuring, sparse products, vector operations).
-% Worker counts are physical cores: MATLAB starts no thread pool with more
-% workers than the machine has physical (performance) cores, so larger
-% counts are skipped, with a note in the log.
+% Driver script: how the methods scale with the number of subdomains k when
+% every subdomain keeps its size, so the domain and the problem grow with k
+% (weak scaling). Each domain is a rectangle of k equal 2 x 2 squares,
+% built by Lap2D_kRectangles, in eight layouts (rows x columns of
+% subdomains): 1x2 (k = 2, a strip), 2x2 (4), 2x4 (8), 4x4 (16), 4x8 (32),
+% 8x8 (64), 8x16 (128) and 16x16 (256). Every layout runs at n = 16, 32, 64
+% and 128, except 16x16, which stops at n = 64 (layoutMaxN): at n = 128 it
+% would have 16.8 million unknowns and take about a day. Everything runs on
+% the same nThreads workers, so the CSV gives each method's growth with k.
+% Substructuring is skipped where its dense Schur complement S would not fit
+% in memory (maxDenseGB): 8x16 at n = 128 and 16x16 at n = 64, where S
+% would be 26 to 28 GB, twice that while it is solved.
+% (Lap2DFixedDomainDriver studies the number of workers, on one fixed
+% domain split into the same layouts.)
+% As in Lap2DTDriver, Lap2DGeometryDriver and Lap2DTOverlapDriver, pcg,
+% substructuring and both Schwarz methods (and here AS-pcg) run on nThreads
+% computational threads, with nThreads pool workers for the parfor loops
+% over subdomains, so each gets the same cores; building the systems, A\b
+% and the plots use all of them.
 % The source is a Gaussian (peak 1, width 1) at the centre of each domain,
 % which is an interface point in every layout, and the Dirichlet value on
 % the outer boundary is c = 0. For the Schwarz methods each subdomain is
@@ -27,68 +30,65 @@
 % in every layout: where two rows and two columns of subdomains meet, four
 % subdomains overlap, the sum of their projections has eigenvalues up to 4,
 % and the iteration converges only for omega < 2/4 = 0.5.
-% The tolerance, iteration limit, repeats, timing, peak-memory measurement,
-% output folders, figure handling and CSV columns are those of
-% Lap2DTDriver, Lap2DGeometryDriver and Lap2DTOverlapDriver (which use
-% c = 1 and omega = 0.5), so the four CSVs can be stacked. This driver's
-% rows have study = 4, and its own columns come after the shared ones.
+% The tolerance, repeats, timing, threads, peak-memory measurement, output
+% folders, figure handling and CSV columns are those of Lap2DTDriver,
+% Lap2DGeometryDriver and Lap2DTOverlapDriver (which use c = 1 and
+% omega = 0.5), so the CSVs can be stacked. This driver's rows have
+% study = 4, and its own columns come after the shared ones. The iteration
+% limit is 12,000 rather than their 8,000: without a coarse space, additive
+% Schwarz needs about 9,000 iterations on 16x16.
 % With c = 0, b has no boundary terms, so the tolerance is close to
 % round-off on the largest domains: the relative residual of A\b itself
-% (relres_direct) is about 1.5e-11 for 8x8 at n = 64, and about four times
-% that at n = 128.
+% (relres_direct) is about 1.5e-11 for 8x8 at n = 64, about four times that
+% at n = 128, and close to the tolerance for 8x16 at n = 128, where pcg may
+% stop with flag 3 (round-off, not a failure of the method).
 %
-% The methods, each timed on every worker count (every iterative one from a
-% zero initial guess):
-%   A\b               the direct solve; on all cores, it is also the
-%                     reference for every error
+% The methods (every iterative one from a zero initial guess):
+%   A\b               the direct solve, on all cores: the reference for
+%                     every error
 %   pcg (ichol)       pcg with an incomplete Cholesky preconditioner
 %   Substructuring    the Schur complement S formed and solved directly
 %   multSchwarz       multiplicative Schwarz
 %   addSchwarz        additive Schwarz, with omega
 %   AS-pcg            pcg preconditioned by one-level additive Schwarz on the
 %                     same overlapping subdomains (asPcg, below; no omega)
+% Every run time includes the method's setup (factorizations, ichol, S).
 %
-% Each case (a layout at one n) is built once, on all cores, with its
-% reference A\b; then every method runs on each worker count in turn.
-% Everything is saved as soon as each row is done, before the next one
-% starts, so an interrupted run keeps what it finished: the CSV (one row per
-% case and worker count), the plots, the log and the solution statistics.
-% Each run gets its own folder, named by runName (with the date and time,
-% to the minute, added unless addTimestamp is false), holding runName.csv,
-% the plots in runName_plots, a log of everything printed in
+% Everything is saved as soon as each case (a layout at one n) is done,
+% before the next one starts, so an interrupted run keeps what it finished:
+% the CSV (one row per case), the plots, the log and the solution
+% statistics. Each run gets its own folder, named by runName (with the date
+% and time, to the minute, added unless addTimestamp is false), holding
+% runName.csv, the plots in runName_plots, a log of everything printed in
 % runName_log.txt, and every method's errors against A\b and residuals, for
 % each case, in runName_solution_stats.txt. It is written locally ('DD
-% results' in the current folder, by default), and after every row its new
+% results' in the current folder, by default), and after every case its new
 % and changed files are copied to the same folder in your MATLAB Drive.
 % No figure window ever opens: every figure is drawn hidden, saved (.png
 % and .fig; the .fig files open visible) and closed. The plots are
-%   layouts                    the six layouts, with one subdomain's overlap
+%   layouts                    the eight layouts, with one subdomain's overlap
 %   nNNN_RxC_solution          one per case: the source, the A\b solution
-%                              and each method's error (first worker count)
-%   summary_subdomains         iterations, run times (on the fewest and the
-%                              most workers) and peak memory against k
-%   speedup_nNNN               each method's speed-up against the number of
-%                              workers, one line per layout
-%   time_vs_workers_nNNN       each layout's run times against the number of
-%                              workers, one line per method
+%                              and each method's error
+%   summary_subdomains         iterations, run times and peak memory against
+%                              k, one row of panels per n
 % (visualizeMySolution draws only T-shapes, so this driver plots the
 % solutions itself.)
 %
-% For each case and worker count it reports (in the CSV):
+% For each case it reports (in the CSV):
 %   the shared columns of the other drivers (see csvColumns): domain (the
 %   layout's name); x1, y1, x2, y2 and a (a T-shape's sizes, so empty
 %   here); n, m, h and study (4); N and NC (the numbers of unknowns and of
 %   interface unknowns, cross points included); the time and peak memory of
-%   building the system (on all cores, once per case); and for each method
-%   the error relative to the reference A\b, the run time (setup included;
-%   the fastest of nRepeats runs), the iterations, the peak memory, the true
-%   relative residual and a status (1 converged, 0 not converged, -1
-%   failed);
+%   building the system; and for each method the error relative to the
+%   reference A\b, the run time (setup included; the fastest of nRepeats
+%   runs), the iterations, the peak memory, the true relative residual and
+%   a status (1 converged, 0 not converged, -1 failed);
 %   then this driver's columns (see scalabilityColumns): k, nRows, nCols,
-%   xSub, ySub, c, omega, workers, poolWorkers, relres_direct, and the same
-%   columns for AS-pcg.
-% The largest case (8x8 at n = 128: N = 4.19 million, NC = 28,609) needs
-% about 15 GB, most of it for substructuring's dense S.
+%   xSub, ySub, c, omega, workers (nThreads), poolWorkers, relres_direct,
+%   and the same columns for AS-pcg.
+% The largest cases need about 15 GB: substructuring's dense S for 8x8 at
+% n = 128 (NC = 28,609) and 16x16 at n = 32 (NC = 30,465), and the Schwarz
+% methods' subdomain factors for 8x16 at n = 128 (N = 8.4 million).
 %
 % Requires on the MATLAB path:
 %   Lap2D_kRectangles.m    [A, b, Ik, Gamma, Jk, gridInds] = ...
@@ -97,13 +97,13 @@
 %   multSchwarz.m          [u, iters] = multSchwarz(A, b, Jk, tol, maxSweeps, uInit)
 %   addSchwarz.m           [u, iters] = addSchwarz(A, b, Jk, tol, maxSweeps, uInit, omega)
 %   GaussSource.m          sourceFcn = GaussSource(xo, yo, peak, width)
-% and, for the thread pools, R2022b or later with the Parallel Computing
+% and, for the thread pool, R2022b or later with the Parallel Computing
 % Toolbox (without it the parfor loops run on one core, and poolWorkers is 0).
 
 clear; clc;
 
 %% Settings
-runName      = 'massive_scalability_study_c=0';  % names this run's folder and files,
+runName      = 'scalability_study';  % names this run's folder and files,
                                      % e.g. 'Nov_30_Overnight_Scalability_Test'
 addTimestamp = true;       % add the date and time (to the minute) to the folder name, so no
                            % run overwrites another; false: a folder of the same name is
@@ -116,46 +116,57 @@ layouts     = [1 2
                2 4
                4 4
                4 8
-               8 8];
+               8 8
+               8 16
+               16 16];
 layoutNames = {'1x2 strip', '2x2 squares', '2x4 rectangles', '4x4 squares', ...
-               '4x8 rectangles', '8x8 squares'};   % the CSV's domain column
+               '4x8 rectangles', '8x8 squares', '8x16 rectangles', '16x16 squares'};
+                           % the CSV's domain column
+layoutMaxN  = [128 128 128 128 128 128 128 64];   % the largest n each layout runs at:
+                           % 16x16 at n = 128 (16.8 million unknowns) would take about a
+                           % day and more memory than the budget, so it stops at n = 64
 xSub = 2;                  % subdomain width and height (whole numbers)
 ySub = 2;
 
-nList      = [64 128];     % the grids (h = 1/n): every layout at the first n, then the next
+nList      = [16 32 64 128];   % the grids (h = 1/n): every layout at the first n, then the next
 overlap    = 0.25;         % m = overlap*n grid layers, as Lap2DTDriver's study 1
-workerList = [1 2 4 8 16 24];   % worker counts (physical cores), each run on every case;
-                                % the speed-ups are relative to the first
 
 peak  = 1;                 % the Gaussian source, at the centre of each domain
 width = 1;
 c            = 0;          % Dirichlet value on the outer boundary
 cgTol        = 1e-10;      % tolerance for pcg, AS-pcg and the Schwarz iterations
-maxIter      = 8000;       % iteration limit for all four: a safety stop above what any of
-                           % them needs (additive Schwarz on 8x8 needs about 2,500 at n = 128)
+maxIter      = 12000;      % iteration limit for all four: a safety stop above what any of
+                           % them needs (additive Schwarz needs about 2,500 on 8x8 at n = 128,
+                           % and about 9,000 on 16x16 at n = 64; the other drivers use 8000)
 omega        = 0.45;       % relaxation parameter for additive Schwarz (below 0.5, see above)
 nRepeats     = 2;          % timed runs per method; the fastest is kept
-useParallel  = true;       % run the parfor loops on thread pools (Parallel Computing Toolbox)
-quickTest    = false;      % true: a quick check at n = 16, on up to 4 workers
-saveCSV      = true;       % write the results table to runName.csv after every row
-makePlots    = true;       % plot iterations, run times, speed-ups and peak memory
+useParallel  = true;       % run the parfor loops on a thread pool (Parallel Computing Toolbox)
+nThreads     = 2;          % thread workers in that pool, and the computational threads of
+                           % pcg, substructuring, both Schwarz methods and AS-pcg;
+                           % A\b gets all of them (as in the other drivers)
+quickTest    = false;      % true: a quick check at n = 8
+saveCSV      = true;       % write the results table to runName.csv after every case
+makePlots    = true;       % plot iterations, run times and peak memory against k
 memBudgetGB  = 29;         % memory budget, drawn on the memory plot
+maxDenseGB   = 20;         % substructuring is skipped (its columns left empty) when its dense
+                           % S and the copy its solve makes would need more than this:
+                           % 16*NC^2 bytes, so for NC above about 36,000
 visualize    = true;       % plot each case's source, A\b solution and errors
 plotFormats  = {'png', 'fig'};   % file types each figure is saved as
 localRoot    = '';         % local folder for each run's results; '' = 'DD results' in the current folder
 resultsRoot  = '';         % MATLAB Drive folder they are copied to; '' = 'DD results' in your MATLAB Drive
 
 if quickTest
-    nList = 16;
-    workerList = workerList(workerList <= 4);
+    nList = 8;
 end
-assert(size(layouts, 2) == 2 && numel(layoutNames) == size(layouts, 1), ...
-       'layouts needs two columns (rows, columns) and layoutNames one name per layout.');
+assert(size(layouts, 2) == 2 && numel(layoutNames) == size(layouts, 1) && ...
+       numel(layoutMaxN) == size(layouts, 1), ['layouts needs two columns (rows, columns), ' ...
+       'and layoutNames and layoutMaxN one entry per layout.']);
 assert(all(mod(overlap*nList, 1) == 0), 'overlap*n must be a whole number for every n.');
 
 %% Output folders: one per run, written locally and copied to MATLAB Drive
 % Every file is written to the local folder first, so the results are kept
-% even if MATLAB Drive is unavailable; after every row the new and changed
+% even if MATLAB Drive is unavailable; after every case the new and changed
 % files are copied to the MATLAB Drive folder.
 if isempty(localRoot)
     localRoot = fullfile(pwd, 'DD results');
@@ -201,46 +212,45 @@ diary off
 diary(logFile);                     % record everything printed, including the tables
 fprintf('Results for this run go to %s\n', runDir);
 if ~isempty(driveDir)
-    fprintf('and are copied after every row to %s\n', driveDir);
+    fprintf('and are copied after every case to %s\n', driveDir);
 end
 tAll = tic;
 
-%% Cores and threads
-% Building the systems, the reference A\b and the plots use every core; the
-% methods use the cores of the worker count they are timed on.
-maxNumCompThreads('automatic');     % all cores, undoing any limit left from an earlier run
-allCompThreads = maxNumCompThreads;  % MATLAB's count of this machine's physical cores
-usePool = useParallel && ~isempty(ver('parallel'));
-tooMany = workerList > allCompThreads;
-if any(tooMany)
-    fprintf(['This machine has %d physical cores, so the worker counts %s are skipped ' ...
-             '(MATLAB starts no thread pool larger than that)\n'], allCompThreads, ...
-            mat2str(workerList(tooMany)));
-    workerList = workerList(~tooMany);
-end
-if usePool
-    fprintf(['Worker counts %s: on each, every method gets a thread pool of that many ' ...
-             'workers and as many\ncomputational threads; building the systems, the ' ...
-             'reference A\\b and the plots use all %d cores\n'], mat2str(workerList), ...
-            allCompThreads);
-else
-    fprintf(['No thread pools (useParallel is false, or no Parallel Computing Toolbox): the ' ...
-             'parfor loops run on one core,\nand only the computational threads follow the ' ...
-             'worker counts %s\n'], mat2str(workerList));
-end
 
-%% Warm-up system
-% What is slow only the first time (compiling each code path, the first
-% parfor loops on a new pool) isn't timed: every method runs once on this
-% small system, with the layout of the most subdomains, after each change
-% of pool, before anything is timed.
+%% Parallel pool (started before any timing, so start-up isn't measured)
+% A thread pool with exactly nThreads workers. Any other pool that is already
+% open (process-based, or a different size) is shut down and replaced.
+nWorkers = 0;
+if useParallel && ~isempty(ver('parallel'))
+    try
+        pool = gcp('nocreate');
+        if ~isempty(pool) && ~(isa(pool, 'parallel.ThreadPool') && pool.NumWorkers == nThreads)
+            delete(pool);                              % wrong kind of pool, or wrong size
+            pool = [];
+        end
+        if isempty(pool)
+            pool = parpool('Threads', nThreads);       % the size argument needs R2022b or later
+        end
+        nWorkers = pool.NumWorkers;
+    catch err
+        warning('Lap2DScalabilityDriver:noPool', 'Could not start a thread pool: %s', err.message);
+    end
+end
+maxNumCompThreads('automatic');     % all cores, undoing any limit left from an earlier run
+allCompThreads = maxNumCompThreads;  % for building the systems, A\b and the plots
+fprintf(['Thread workers: %d (0 means no pool). Computational threads: %d for building the ' ...
+         'systems, A\\b and the plots; %d for pcg, substructuring, both Schwarz methods and ' ...
+         'AS-pcg\n'], nWorkers, allCompThreads, nThreads);
+
+%% Warm-up: the first call of each code path is slower (compilation, worker set-up)
+% Every method runs once on a small system, with the layout of the most
+% subdomains, at n = 2.
 [~, iBig] = max(prod(layouts, 2));
 [A0, b0, Ik0, Gamma0, Jk0] = Lap2D_kRectangles(xSub, ySub, prod(layouts(iBig, :)), 2, ...
                                                GaussSource(1, 1, peak, width), c, 1, ...
                                                layouts(iBig, 1));
-warm = {A0, b0, Ik0, Gamma0, Jk0};
+warmUp(A0, b0, Ik0, Gamma0, Jk0, cgTol, maxIter, omega);
 clear A0 b0 Ik0 Gamma0 Jk0
-warmUp(warm{:}, cgTol, maxIter, omega);
 
 % Peak memory per step: the peak is reset before each step and read after it
 memTracking = resetPeakMemory() && isfinite(peakMemoryGB());
@@ -258,19 +268,20 @@ end
 % The layouts, drawn once (the overlap is overlap units at every n)
 if makePlots
     saveDrawing(@(fig) drawLayouts(fig, layouts, layoutNames, xSub, ySub, overlap, width), ...
-                'layouts', [50, 50, 1500, 900], plotDir, plotFormats);
+                'layouts', [50, 50, 1500, 100 + 300*ceil(size(layouts, 1)/3)], plotDir, ...
+                plotFormats);
 end
 
 %% Run the study
 nLayouts  = size(layouts, 1);
-nTotal    = numel(nList) * nLayouts * numel(workerList);
-domainCol = cell(nTotal, 1);        % the CSV's 'domain' column: each row's layout
+nCases    = sum(sum(nList(:)' <= layoutMaxN(:)));   % the cases run: each layout up to its largest n
+domainCol = cell(nCases, 1);        % the CSV's 'domain' column: each case's layout
 % The columns of Lap2DTDriver's, Lap2DGeometryDriver's and
 % Lap2DTOverlapDriver's CSVs (see csvColumns), after the text column
 % 'domain', so the CSVs can be stacked, then this driver's own
 colNames = [csvColumns(), scalabilityColumns()];
 col = cell2struct(num2cell(1:numel(colNames)), colNames, 2);   % col.time_pcg = that column's index
-res = nan(nTotal, numel(colNames));
+res = nan(nCases, numel(colNames));
 
 [methodTags, methodLabels] = methodStyle();   % A\b, pcg, substructuring, mult., add., AS-pcg
 nMethods = numel(methodTags);
@@ -279,233 +290,194 @@ flagOut  = [0, 2, 0, 0, 0, 2];     % which of them is pcg's flag (0: none)
 itersOut = [0, 4, 0, 2, 2, 4];     % which of them is the iteration count (0: none)
 memCols  = cellfun(@(tag) col.(['mem_' tag]), methodTags);
 
-% Console table: one row per worker count, under a heading for each case.
-% Each heading is centred over its column, and the rows use the same widths.
-ctr    = @(s, w) [blanks(floor((w - numel(s))/2)), s, blanks(ceil((w - numel(s))/2))];
-rowFmt = ['%7d %4d | %8.2f | %5d %8.2f | %8.2f' repmat(' | %5d %8.2f', 1, 3) ' | %6.1f | %5s\n'];
-hdr1 = [blanks(12) ' | ' ctr('A\b', 8) ' | ' ctr('pcg (ichol)', 14) ' | ' ctr('Subst.', 8) ...
-        ' | ' ctr('Mult. Schwarz', 14) ' | ' ctr('Add. Schwarz', 14) ' | ' ctr('AS-pcg', 14) ...
-        ' | ' ctr('peak', 6)];
-hdr2 = [ctr('workers', 7) ' ' ctr('pool', 4) ' | ' ctr('time', 8) ' | ' ctr('iters', 5) ' ' ...
-        ctr('time', 8) ' | ' ctr('time', 8) repmat([' | ' ctr('iters', 5) ' ' ctr('time', 8)], 1, 3) ...
-        ' | ' ctr('GB', 6) ' | ' ctr('done', 5)];
-tableHead = sprintf('%s\n%s\n%s\n', hdr1, hdr2, repmat('-', 1, numel(hdr2)));
-fprintf(['\nTimes in seconds (setup included), the fastest of %d runs; iters = iterations; ' ...
-         'pool = the thread workers that ran (0: none);\npeak = the most memory MATLAB used ' ...
-         'in the row; done = the clock time each row finished. The errors against A\\b, ' ...
-         'the residuals\nand the statuses are in the CSV. Started at %s\n'], nRepeats, ...
+% Console table: one row per case. Each heading is centred over its
+% column, and the rows use the same widths.
+w      = max(cellfun(@numel, layoutNames));      % the width of the layout column
+ctr    = @(s, wd) [blanks(floor((wd - numel(s))/2)), s, blanks(ceil((wd - numel(s))/2))];
+rowFmt = ['%4d %-*s %3d %8d | %8.2f | %5d %8.2f | %8.2f' repmat(' | %5d %8.2f', 1, 3) ...
+          ' | %6.1f | %5s\n'];
+hdr1 = [blanks(4 + 1 + w + 1 + 3 + 1 + 8) ' | ' ctr('A\b', 8) ' | ' ctr('pcg (ichol)', 14) ...
+        ' | ' ctr('Subst.', 8) ' | ' ctr('Mult. Schwarz', 14) ' | ' ctr('Add. Schwarz', 14) ...
+        ' | ' ctr('AS-pcg', 14) ' | ' ctr('peak', 6)];
+hdr2 = [ctr('n', 4) ' ' ctr('layout', w) ' ' ctr('k', 3) ' ' ctr('N', 8) ' | ' ctr('time', 8) ...
+        ' | ' ctr('iters', 5) ' ' ctr('time', 8) ' | ' ctr('time', 8) ...
+        repmat([' | ' ctr('iters', 5) ' ' ctr('time', 8)], 1, 3) ' | ' ctr('GB', 6) ' | ' ctr('done', 5)];
+fprintf(['\nA\\b on %d threads, the other methods on %d; times in seconds (setup included), the ' ...
+         'fastest of %d runs;\niters = iterations; peak = the most memory MATLAB used in the case; ' ...
+         'done = the clock time each row finished.\nThe errors against A\\b, the residuals and the ' ...
+         'statuses are in the CSV. Started at %s\n\n'], allCompThreads, nThreads, nRepeats, ...
         char(datetime('now', 'Format', 'HH:mm')));
+fprintf('%s\n%s\n%s\n', hdr1, hdr2, repmat('-', 1, numel(hdr2)));
 
-t = 0;                     % rows done
-skipped = [];              % worker counts no thread pool could be started for
+t = 0;                     % cases done
 for n = nList
     m = overlap*n;
     h = 1/n;
     for L = 1:nLayouts
+        if n > layoutMaxN(L)
+            fprintf('%4d %-*s    (not run: above its largest n, %d)\n', n, w, layoutNames{L}, ...
+                    layoutMaxN(L));
+            continue
+        end
+        t = t + 1;
         nRows = layouts(L, 1);
         nCols = layouts(L, 2);
         k = nRows*nCols;
         name = layoutNames{L};
         geom = layoutGeometry(nRows, nCols, xSub, ySub, overlap, width);
         sourceFcn = GaussSource(geom.W/2, geom.H/2, peak, width);   % at the domain's centre
-        caseNotes = {};
+        notes = {};
         built = false;
         uRef = [];
-        tRef = NaN;
-        caseCols = nan(1, 4);           % N, NC, time_build, mem_build: the same in every row
+        sol = cell(1, nMethods);        % the solutions, kept for the plots
+        missing = repmat({'failed'}, 1, nMethods);   % what the plots say of a method with no solution
+        domainCol{t} = name;
+        % study 4: the layout varied, each subdomain xSub x ySub, m = overlap*n;
+        % x1, y1, x2, y2 and a (a T-shape's sizes) stay empty
+        res(t, [col.n, col.m, col.h, col.study]) = [n, m, h, 4];
+        res(t, [col.k, col.nRows, col.nCols, col.xSub, col.ySub, col.c, col.omega, ...
+                col.workers, col.poolWorkers]) = [k, nRows, nCols, xSub, ySub, c, omega, ...
+                                                  nThreads, nWorkers];
 
         % Build the system and the overlapping subdomains, on all cores
-        maxNumCompThreads(allCompThreads);
         resetMem();
         tBuild = tic;
         try
             [A, b, Ik, Gamma, Jk, gridInds] = Lap2D_kRectangles(xSub, ySub, k, n, sourceFcn, ...
                                                                 c, m, nRows);
             built = true;
-            caseCols(1:3) = [size(A, 1), numel(Gamma), toc(tBuild)];
+            res(t, [col.N, col.NC, col.time_build]) = [size(A, 1), numel(Gamma), toc(tBuild)];
         catch err
-            caseNotes{end + 1} = sprintf('Lap2D_kRectangles failed: %s', err.message); %#ok<SAGROW>
+            notes{end + 1} = sprintf('Lap2D_kRectangles failed: %s', err.message); %#ok<SAGROW>
         end
-        caseCols(4) = memPeak();
+        res(t, col.mem_build) = memPeak();
 
-        % The reference for every error: A\b, once per case, on all cores
         if built
+            % Reference: a direct solve of the whole system, on all cores;
+            % every error is against it
+            resetMem();
             try
-                tStart = tic;
-                uRef = A \ b;
-                tRef = toc(tStart);
+                [out, tDirect] = timeRuns(@() A \ b, 1, nRepeats);
+                uRef = out{1};
+                [~, relRes] = assessSolution(uRef, [], A, b, cgTol, 0);
+                res(t, [col.time_direct, col.relres_direct]) = [tDirect, relRes];
+                if relRes > cgTol
+                    notes{end + 1} = sprintf(['A\\b''s own relative residual, %.1e, is above ' ...
+                                              'the tolerance (round-off)'], relRes); %#ok<SAGROW>
+                end
             catch err
-                caseNotes{end + 1} = sprintf(['A\\b (the reference) failed, so there are no ' ...
-                                              'errors: %s'], err.message); %#ok<SAGROW>
+                notes{end + 1} = sprintf('A\\b failed, so there are no errors: %s', ...
+                                         err.message); %#ok<SAGROW>
             end
-        end
+            res(t, col.mem_direct) = memPeak();
+            clear out
 
-        % This case's heading
-        fprintf('\n%s (k = %d, %g x %g), n = %d (h = %.3g), m = %d', name, k, geom.W, geom.H, ...
-                n, h, m);
-        if built
-            nJ = cellfun(@numel, Jk);
-            fprintf(': N = %d, NC = %d, overlapping subdomains of %d to %d unknowns\n', ...
-                    size(A, 1), numel(Gamma), min(nJ), max(nJ));
-            fprintf('   built in %.1f s; the reference A\\b on %d threads took %.2f s\n', ...
-                    caseCols(3), allCompThreads, tRef);
-        else
-            fprintf('\n');
-        end
-        if ~isempty(caseNotes)
-            fprintf('   %s\n', caseNotes{:});
-        end
-        fprintf('%s', tableHead);
-
-        plotted = false;                % the solutions are plotted for the first worker count
-        for p = workerList
-            if ismember(p, skipped)
-                continue
-            end
-            poolSize = 0;
-            if built && usePool
-                poolSize = useThreadPool(p);
-                if poolSize ~= p
-                    fprintf(['   No thread pool of %d workers could be started, so %d workers ' ...
-                             'is skipped from here on\n'], p, p);
-                    skipped(end + 1) = p; %#ok<SAGROW>
+            % The other methods on nThreads computational threads (and the
+            % pool of nThreads workers)
+            maxNumCompThreads(nThreads);
+            runs = {[], ...                                   % A\b: done above
+                    @() icholPcg(A, b, cgTol, maxIter), ...
+                    @() Substructuring(A, b, Ik, Gamma, false), ...
+                    @() multSchwarz(A, b, Jk, cgTol, maxIter, zeros(size(b))), ...
+                    @() addSchwarz(A, b, Jk, cgTol, maxIter, zeros(size(b)), omega), ...
+                    @() asPcg(A, b, Jk, cgTol, maxIter)};
+            for q = 2:nMethods
+                tag = methodTags{q};
+                denseGB = 16*numel(Gamma)^2/2^30;    % substructuring's dense S and its copy
+                if strcmp(tag, 'Substructuring') && denseGB > maxDenseGB
+                    % It would not fit, so it is skipped and its columns stay empty
+                    missing{q} = 'skipped';
+                    notes{end + 1} = sprintf(['Substructuring skipped: its dense S would need ' ...
+                                              'about %.0f GB (maxDenseGB = %g)'], denseGB, ...
+                                             maxDenseGB); %#ok<SAGROW>
                     continue
                 end
-            end
-            t = t + 1;
-            notes = {};
-            domainCol{t} = name;
-            % study 4: the layout and the worker count varied, m = overlap*n;
-            % x1, y1, x2, y2 and a (a T-shape's sizes) stay empty
-            res(t, [col.n, col.m, col.h, col.study]) = [n, m, h, 4];
-            res(t, [col.N, col.NC, col.time_build, col.mem_build]) = caseCols;
-            res(t, [col.k, col.nRows, col.nCols, col.xSub, col.ySub, col.c, col.omega, ...
-                    col.workers, col.poolWorkers]) = [k, nRows, nCols, xSub, ySub, c, omega, ...
-                                                      p, poolSize];
-
-            sol = cell(1, nMethods);    % the solutions, kept for the plots
-            if built
-                % Every method on p computational threads (and the pool of p
-                % workers), after a warm-up on this pool
-                maxNumCompThreads(p);
-                warmUp(warm{:}, cgTol, maxIter, omega);
-                runs = {@() A \ b, ...
-                        @() icholPcg(A, b, cgTol, maxIter), ...
-                        @() Substructuring(A, b, Ik, Gamma, false), ...
-                        @() multSchwarz(A, b, Jk, cgTol, maxIter, zeros(size(b))), ...
-                        @() addSchwarz(A, b, Jk, cgTol, maxIter, zeros(size(b)), omega), ...
-                        @() asPcg(A, b, Jk, cgTol, maxIter)};
-                for q = 1:nMethods
-                    tag = methodTags{q};
-                    resetMem();
-                    try
-                        [out, tRun] = timeRuns(runs{q}, nOut(q), nRepeats);
-                        flag = 0;
-                        if flagOut(q) > 0
-                            flag = out{flagOut(q)};
-                        end
-                        iters = NaN;
-                        if itersOut(q) > 0
-                            iters = out{itersOut(q)};
-                        end
-                        [relErr, relRes, status] = assessSolution(out{1}, uRef, A, b, cgTol, flag);
-                        res(t, col.(['time_' tag])) = tRun;
-                        if q == 1
-                            % A\b: its residual is about the smallest any method can reach
-                            res(t, col.relres_direct) = relRes;
-                            if relRes > cgTol
-                                notes{end + 1} = sprintf(['A\\b''s own relative residual, %.1e, ' ...
-                                    'is above the tolerance (round-off)'], relRes); %#ok<SAGROW>
-                            end
-                        else
-                            res(t, [col.(['err_' tag]), col.(['relres_' tag]), ...
-                                    col.(['status_' tag])]) = [relErr, relRes, status];
-                            if itersOut(q) > 0
-                                res(t, col.(['iters_' tag])) = iters;
-                            end
-                            if flagOut(q) > 0
-                                res(t, col.(['flag_' tag])) = flag;
-                            end
-                            if flag ~= 0
-                                notes{end + 1} = sprintf('%s stopped with flag %d after %d iterations', ...
-                                                         methodLabels{q}, flag, iters); %#ok<SAGROW>
-                            elseif status ~= 1
-                                notes{end + 1} = sprintf(['%s did not reach the tolerance: ' ...
-                                                          'relative residual %.1e'], ...
-                                                         methodLabels{q}, relRes); %#ok<SAGROW>
-                            end
-                            if ~plotted && status ~= -1
-                                sol{q} = out{1};
-                            end
-                        end
-                    catch err
-                        if q > 1
-                            res(t, col.(['status_' tag])) = -1;
-                        end
-                        notes{end + 1} = sprintf('%s failed: %s', methodLabels{q}, err.message); %#ok<SAGROW>
+                resetMem();
+                try
+                    [out, tRun] = timeRuns(runs{q}, nOut(q), nRepeats);
+                    flag = 0;
+                    if flagOut(q) > 0
+                        flag = out{flagOut(q)};
                     end
-                    res(t, col.(['mem_' tag])) = memPeak();
-                    clear out
+                    iters = NaN;
+                    if itersOut(q) > 0
+                        iters = out{itersOut(q)};
+                    end
+                    [relErr, relRes, status] = assessSolution(out{1}, uRef, A, b, cgTol, flag);
+                    res(t, [col.(['time_' tag]), col.(['err_' tag]), col.(['relres_' tag]), ...
+                            col.(['status_' tag])]) = [tRun, relErr, relRes, status];
+                    if itersOut(q) > 0
+                        res(t, col.(['iters_' tag])) = iters;
+                    end
+                    if flagOut(q) > 0
+                        res(t, col.(['flag_' tag])) = flag;
+                    end
+                    if flag ~= 0
+                        notes{end + 1} = sprintf('%s stopped with flag %d after %d iterations', ...
+                                                 methodLabels{q}, flag, iters); %#ok<SAGROW>
+                    elseif status ~= 1
+                        notes{end + 1} = sprintf(['%s did not reach the tolerance: relative ' ...
+                                                  'residual %.1e'], methodLabels{q}, relRes); %#ok<SAGROW>
+                    end
+                    if status ~= -1
+                        sol{q} = out{1};
+                    end
+                catch err
+                    res(t, col.(['status_' tag])) = -1;
+                    notes{end + 1} = sprintf('%s failed: %s', methodLabels{q}, err.message); %#ok<SAGROW>
                 end
-                clear runs
-                maxNumCompThreads(allCompThreads);   % all cores again, for the plots and the next case
+                res(t, col.(['mem_' tag])) = memPeak();
+                clear out
             end
-
-            fprintf(rowFmt, p, poolSize, ...
-                    res(t, [col.time_direct, col.iters_pcg, col.time_pcg, col.time_Substructuring, ...
-                            col.iters_multSchwarz, col.time_multSchwarz, col.iters_addSchwarz, ...
-                            col.time_addSchwarz, col.iters_ASpcg, col.time_ASpcg]), ...
-                    max(res(t, memCols)), char(datetime('now', 'Format', 'HH:mm')));
-            if ~isempty(notes)
-                fprintf('   %s\n', notes{:});
-            end
-
-            % Save the results so far before going on. A failed save is
-            % reported but doesn't stop the run.
-            results = checkpoint(csvFile, saveCSV, domainCol, res, colNames, t);
-
-            % This case's solutions, once (on the first worker count): their
-            % errors and residuals in the stats file, and a plot of the source,
-            % the A\b solution and each method's error
-            if built && ~plotted && ~isempty(uRef)
-                plotted = true;
-                appendText(statsFile, solutionStats(sol, uRef, methodLabels, methodTags, ...
-                                                    res(t, :), col, name, k, n, m, p));
-                if visualize
-                    saveDrawing(@(fig) plotFields(fig, b, uRef, sol, gridInds, methodLabels, ...
-                                                  geom, name, n, m), ...
-                                sprintf('n%03d_%dx%d_solution', n, nRows, nCols), ...
-                                [50, 50, 1900, 900], plotDir, plotFormats);
-                end
-            end
-            clear sol
-
-            % Copy this row's new and changed files (CSV, logs, plots) to MATLAB Drive
-            copyToDrive(runDir, driveDir);
+            clear runs
+            maxNumCompThreads(allCompThreads);   % all cores again, for the plots and the next case
         end
 
-        % The summary plots, redrawn with this case's rows
-        if makePlots && t > 0
-            saveDrawing(@(fig) drawSubdomainSummary(fig, results, workerList(1), memBudgetGB), ...
-                        'summary_subdomains', [50, 50, 1900, 950], plotDir, plotFormats);
-            saveDrawing(@(fig) drawSpeedups(fig, results, n, workerList(1), layouts), ...
-                        sprintf('speedup_n%03d', n), [50, 50, 1600, 900], plotDir, plotFormats);
-            saveDrawing(@(fig) drawWorkerTimes(fig, results, n, layouts, layoutNames), ...
-                        sprintf('time_vs_workers_n%03d', n), [50, 50, 1600, 900], plotDir, ...
+        fprintf(rowFmt, n, w, name, k, res(t, col.N), ...
+                res(t, [col.time_direct, col.iters_pcg, col.time_pcg, col.time_Substructuring, ...
+                        col.iters_multSchwarz, col.time_multSchwarz, col.iters_addSchwarz, ...
+                        col.time_addSchwarz, col.iters_ASpcg, col.time_ASpcg]), ...
+                max(res(t, memCols)), char(datetime('now', 'Format', 'HH:mm')));
+        if ~isempty(notes)
+            fprintf('   %s\n', notes{:});
+        end
+
+        % Save the results so far before going on to the next case. A failed
+        % save is reported but doesn't stop the run.
+        results = checkpoint(csvFile, saveCSV, domainCol, res, colNames, t);
+
+        % This case's solutions: their errors and residuals in the stats
+        % file, and a plot of the source, the A\b solution and each method's
+        % error; then the summary plot, redrawn with this case
+        if built && ~isempty(uRef)
+            appendText(statsFile, solutionStats(sol, uRef, methodLabels, methodTags, res(t, :), ...
+                                                col, name, k, n, m, nThreads, cellfun(@numel, Jk), ...
+                                                missing));
+            if visualize
+                saveDrawing(@(fig) plotFields(fig, b, uRef, sol, gridInds, methodLabels, geom, ...
+                                              name, n, m, missing), ...
+                            sprintf('n%03d_%dx%d_solution', n, nRows, nCols), ...
+                            [50, 50, 1900, 900], plotDir, plotFormats);
+            end
+        end
+        if makePlots
+            saveDrawing(@(fig) drawSubdomainSummary(fig, results, nThreads, memBudgetGB), ...
+                        'summary_subdomains', [50, 50, 1500, 100 + 320*numel(nList)], plotDir, ...
                         plotFormats);
-            copyToDrive(runDir, driveDir);
         end
-        clear A b Ik Gamma Jk gridInds uRef
+
+        % Copy this case's new and changed files (CSV, logs, plots) to MATLAB Drive
+        copyToDrive(runDir, driveDir);
+        clear A b Ik Gamma Jk gridInds uRef sol
     end
 end
 
-%% Final summary (the CSV and plots were already saved after every row)
-if t > 0
-    results = checkpoint(csvFile, saveCSV, domainCol, res, colNames, t);
-    printSpeedups(results, workerList(1), methodTags);
-end
+%% Final table (the CSV and plots were already saved after every case)
+results = checkpoint(csvFile, saveCSV, domainCol, res, colNames, nCases);
+fprintf('\n');
+disp(results)
 if saveCSV
-    fprintf('\nResults are in %s\n', csvFile);
+    fprintf('Results are in %s\n', csvFile);
 end
 if makePlots || visualize
     fprintf('Figures are in %s\n', plotDir);
@@ -529,10 +501,11 @@ function names = scalabilityColumns()
 %   xSub, ySub        the size of each subdomain; the domain is
 %                     (nCols*xSub) x (nRows*ySub)
 %   c, omega          the Dirichlet value and the relaxation parameter of
-%                     additive Schwarz (the other drivers use c = 1 and
-%                     omega = 0.5)
-%   workers           the worker count: the thread workers and the
-%                     computational threads every method had
+%                     additive Schwarz (Lap2DTDriver, Lap2DGeometryDriver
+%                     and Lap2DTOverlapDriver use c = 1 and omega = 0.5)
+%   workers           the thread workers and computational threads of pcg,
+%                     substructuring, both Schwarz methods and AS-pcg
+%                     (nThreads; A\b runs on all cores)
 %   poolWorkers       the size of the thread pool that ran (0: none, so the
 %                     parfor loops ran on one core)
 %   relres_direct     the true relative residual of A\b: about the smallest
@@ -625,41 +598,24 @@ function warmUp(A, b, Ik, Gamma, Jk, tol, maxIter, omega)
     [~, ~] = asPcg(A, b, Jk, tol, maxIter);
 end
 
-function nWorkers = useThreadPool(p)
-% Makes the parallel pool a thread pool of exactly p workers, shutting any
-% other pool down first, and returns its size (0 if none could be started).
-% What parpool and delete print is kept out of the console and the log.
-    nWorkers = 0;
-    try
-        pool = gcp('nocreate');
-        if ~isempty(pool) && ~(isa(pool, 'parallel.ThreadPool') && pool.NumWorkers == p)
-            evalc('delete(pool)');
-            pool = [];
-        end
-        if isempty(pool)
-            evalc('pool = parpool(''Threads'', p);');   % the size argument needs R2022b or later
-        end
-        nWorkers = pool.NumWorkers;
-    catch err
-        fprintf('   Could not start a thread pool of %d workers: %s\n', p, err.message);
-    end
-end
-
-function txt = solutionStats(sol, uRef, labels, tags, row, col, name, k, n, m, p)
-% What the solution stats file gets for one case: for each method, on the
-% first worker count (p), its error against the reference A\b in the
-% 2-norm and in the max-norm (both relative), its true relative residual,
-% its iterations and its status (1 converged, 0 not converged, -1 failed).
+function txt = solutionStats(sol, uRef, labels, tags, row, col, name, k, n, m, p, nJ, missing)
+% What the solution stats file gets for one case (run on p workers, with
+% overlapping subdomains of nJ unknowns): for each method, its error against
+% the reference A\b in the 2-norm and in the max-norm (both relative), its
+% true relative residual, its iterations and its status (1 converged, 0 not
+% converged, -1 failed); missing{q} says why method q has no solution.
     txt = sprintf('\n========== %s (k = %d), n = %d, m = %d, on %d worker(s) ==========\n', ...
                   name, k, n, m, p);
-    txt = [txt, sprintf('N = %d unknowns, NC = %d interface unknowns\n', row(col.N), row(col.NC))];
+    txt = [txt, sprintf(['N = %d unknowns, NC = %d interface unknowns, overlapping ' ...
+                         'subdomains of %d to %d unknowns, built in %.1f s\n'], ...
+                        row(col.N), row(col.NC), min(nJ), max(nJ), row(col.time_build))];
     txt = [txt, sprintf('%-24s %12s %12s %12s %7s %7s\n', 'method', 'rel. 2-norm', 'rel. max', ...
                         'rel. resid.', 'iters', 'status')];
     txt = [txt, sprintf('%-24s %12s %12s %12.2e\n', labels{1}, '(reference)', '', ...
                         row(col.relres_direct))];
     for q = 2:numel(labels)
         if isempty(sol{q})
-            txt = [txt, sprintf('%-24s %12s\n', labels{q}, 'failed')]; %#ok<AGROW>
+            txt = [txt, sprintf('%-24s %12s\n', labels{q}, missing{q})]; %#ok<AGROW>
             continue
         end
         iters = NaN;
@@ -671,32 +627,6 @@ function txt = solutionStats(sol, uRef, labels, tags, row, col, name, k, n, m, p
                             norm(e)/norm(uRef), norm(e, Inf)/norm(uRef, Inf), ...
                             row(col.(['relres_' tags{q}])), iters, ...
                             row(col.(['status_' tags{q}])))]; %#ok<AGROW>
-    end
-end
-
-function printSpeedups(results, pBase, tags)
-% Prints each case's speed-up from pBase workers to the most workers it ran
-% on: each method's run time on pBase workers over its run time on the most.
-    done = results(~isnan(results.N), :);
-    pHigh = max(done.workers);
-    short = {'A\b', 'pcg', 'Subst.', 'Mult.', 'Add.', 'AS-pcg'};
-    fprintf('\nSpeed-up from %d to %d workers (the run time on %d over the run time on %d):\n', ...
-            pBase, pHigh, pBase, pHigh);
-    fprintf('%5s  %-16s %3s |%s\n', 'n', 'layout', 'k', sprintf(' %8s', short{:}));
-    cases = unique([done.n, done.nRows, done.nCols], 'rows', 'stable');
-    for i = 1:size(cases, 1)
-        rows = done(done.n == cases(i, 1) & done.nRows == cases(i, 2) & done.nCols == cases(i, 3), :);
-        low  = rows(rows.workers == pBase, :);
-        high = rows(rows.workers == pHigh, :);
-        if height(low) == 0 || height(high) == 0
-            continue
-        end
-        S = zeros(1, numel(tags));
-        for q = 1:numel(tags)
-            S(q) = low.(['time_' tags{q}])(1) / high.(['time_' tags{q}])(1);
-        end
-        fprintf('%5d  %-16s %3d |%s\n', cases(i, 1), rows.domain{1}, cases(i, 2)*cases(i, 3), ...
-                sprintf(' %8.2f', S));
     end
 end
 
@@ -781,10 +711,10 @@ function drawEdges(ax, geom, color)
     line(ax, [0, geom.W, geom.W, 0, 0], [0, 0, geom.H, geom.H, 0], 'Color', color, 'LineWidth', 1);
 end
 
-function plotFields(fig, b, uRef, sol, gridInds, labels, geom, name, n, m)
+function plotFields(fig, b, uRef, sol, gridInds, labels, geom, name, n, m, missing)
 % Draws one case into fig: the layout, the source (b, as c = 0), the A\b
-% solution and, for each other method, log10 of its error |u - u_direct|,
-% each with the subdomain edges drawn in. Large grids are shown in blocks
+% solution and, for each other method, log10 of its error |u - u_direct|
+% (or why it has none: missing{q}), each with the subdomain edges drawn in. Large grids are shown in blocks
 % of points (the mean source and solution, the largest error of each
 % block), at most maxPts per side.
     maxPts = 400;
@@ -818,7 +748,7 @@ function plotFields(fig, b, uRef, sol, gridInds, labels, geom, name, n, m)
         ax = nexttile(tl);
         if isempty(errs{q})
             axis(ax, 'off');
-            title(ax, sprintf('%s: failed', labels{q}), 'Interpreter', 'none');
+            title(ax, sprintf('%s: %s', labels{q}, missing{q}), 'Interpreter', 'none');
             continue
         end
         imagesc(ax, xs, ys, errs{q});
@@ -868,128 +798,51 @@ function [xs, ys, Z] = gridField(v, gridInds, h, maxPts, reduce)
     Z = F.';
 end
 
-function drawSubdomainSummary(fig, results, pLow, memBudgetGB)
-% Redraws the summary against the number of subdomains k from the rows done
-% so far, one row of panels per n: the iterations of the four iterative
-% methods, the run times of all six on pLow workers (the first worker count)
-% and on the most workers, and their peak memory on pLow workers. Each
-% method keeps its colour and marker in every panel.
+function drawSubdomainSummary(fig, results, nThreads, memBudgetGB)
+% Redraws the summary against the number of subdomains k from the cases
+% done so far, one row of panels per n: the iterations of the four
+% iterative methods, the run times of all six (A\b on all cores, the others
+% on nThreads workers) and their peak memory. Each method keeps its colour
+% and marker in every panel.
     clf(fig);
     done = results(~isnan(results.N), :);
     if height(done) == 0
         return
     end
     nValues = unique(done.n)';
-    pHigh = max(done.workers);
     [tags, labels, colors, markers] = methodStyle();
     iterative = [2, 4, 5, 6];           % pcg, the two Schwarz methods and AS-pcg
     allMethods = 1:numel(tags);
-    tl = tiledlayout(fig, numel(nValues), 4, 'TileSpacing', 'compact', 'Padding', 'compact');
+    tl = tiledlayout(fig, numel(nValues), 3, 'TileSpacing', 'compact', 'Padding', 'compact');
     for n = nValues
-        low  = sortedRows(done, done.n == n & done.workers == pLow, 'k');
-        high = sortedRows(done, done.n == n & done.workers == pHigh, 'k');
+        rows = sortedRows(done, done.n == n, 'k');
 
         % Iterations
         ax = nexttile(tl);
-        hl = methodLines(ax, low.k, low, 'iters_', tags, iterative, colors, markers);
+        hl = methodLines(ax, rows.k, rows, 'iters_', tags, iterative, colors, markers);
         kAxes(ax, done.k, 'Iterations', sprintf('n = %d: iterations', n));
         legend(ax, hl, labels(iterative), 'Location', 'northwest');
 
-        % Run times on the fewest workers and on the most
+        % Run time
         ax = nexttile(tl);
-        hl = methodLines(ax, low.k, low, 'time_', tags, allMethods, colors, markers);
-        kAxes(ax, done.k, 'Time (s)', sprintf('n = %d: run time on %d worker(s)', n, pLow));
-        legend(ax, hl, labels, 'Location', 'northwest', 'Interpreter', 'none');
-
-        ax = nexttile(tl);
-        hl = methodLines(ax, high.k, high, 'time_', tags, allMethods, colors, markers);
-        kAxes(ax, done.k, 'Time (s)', sprintf('n = %d: run time on %d workers', n, pHigh));
+        hl = methodLines(ax, rows.k, rows, 'time_', tags, allMethods, colors, markers);
+        kAxes(ax, done.k, 'Time (s)', sprintf('n = %d: run time (%d workers; A\\b on all cores)', ...
+                                               n, nThreads));
         legend(ax, hl, labels, 'Location', 'northwest', 'Interpreter', 'none');
 
         % Peak memory of each method, with the memory budget as a dashed line
         ax = nexttile(tl);
-        hl = methodLines(ax, low.k, low, 'mem_', tags, allMethods, colors, markers);
+        hl = methodLines(ax, rows.k, rows, 'mem_', tags, allMethods, colors, markers);
         yline(ax, memBudgetGB, '--', sprintf('%g GB budget', memBudgetGB), ...
               'Color', [0.5 0.5 0.5], 'LabelHorizontalAlignment', 'left');
-        kAxes(ax, done.k, 'Peak memory (GB)', sprintf('n = %d: peak memory on %d worker(s)', ...
-                                                       n, pLow));
+        kAxes(ax, done.k, 'Peak memory (GB)', sprintf('n = %d: peak memory', n));
         mem = memBudgetGB;
         for q = allMethods
-            mem = [mem; low.(['mem_' tags{q}])]; %#ok<AGROW>
+            mem = [mem; rows.(['mem_' tags{q}])]; %#ok<AGROW>
         end
         mem = mem(isfinite(mem) & mem > 0);
         ylim(ax, [min(mem)/1.5, max(mem)*1.5]);     % keeps the budget line in view
         legend(ax, hl, labels, 'Location', 'northwest', 'Interpreter', 'none');
-    end
-end
-
-function drawSpeedups(fig, results, n, pBase, layouts)
-% Redraws, for the grid n, each method's speed-up against the number of
-% workers p (its run time on pBase workers over its run time on p), one
-% panel per method and one line per layout (darker for more subdomains),
-% with the ideal speed-up p/pBase dashed.
-    clf(fig);
-    done = results(~isnan(results.N) & results.n == n, :);
-    if height(done) == 0
-        return
-    end
-    [tags, labels] = methodStyle();
-    nL = size(layouts, 1);
-    layoutColors = sequentialColors(nL);
-    layoutMarkers = {'o', 's', '^', 'd', 'v', 'p'};
-    pAll = unique(done.workers)';
-    tl = tiledlayout(fig, 2, ceil(numel(tags)/2), 'TileSpacing', 'compact', 'Padding', 'compact');
-    for q = 1:numel(tags)
-        ax = nexttile(tl);
-        hold(ax, 'on');
-        hl = {plot(ax, pAll, pAll/pBase, '--', 'Color', [0.5 0.5 0.5])};
-        names = {'ideal'};
-        smallest = 1;
-        for L = 1:nL
-            rows = sortedRows(done, done.nRows == layouts(L, 1) & done.nCols == layouts(L, 2), ...
-                              'workers');
-            base = rows.(['time_' tags{q}])(rows.workers == pBase);
-            if isempty(base) || ~isfinite(base(1))
-                continue
-            end
-            S = base(1) ./ rows.(['time_' tags{q}]);
-            hl{end + 1} = plot(ax, rows.workers, S, [layoutMarkers{1 + mod(L - 1, 6)} '-'], ...
-                               'Color', layoutColors(L, :)); %#ok<AGROW>
-            names{end + 1} = sprintf('k = %d (%dx%d)', prod(layouts(L, :)), layouts(L, 1), ...
-                                     layouts(L, 2)); %#ok<AGROW>
-            smallest = min([smallest; S(isfinite(S) & S > 0)]);
-        end
-        workerAxes(ax, pAll, 'Speed-up', sprintf('n = %d: %s', n, labels{q}));
-        ylim(ax, [smallest/1.5, 1.5*max(pAll)/pBase]);
-        legend(ax, [hl{:}], names, 'Location', 'northwest', 'Interpreter', 'none');
-    end
-end
-
-function drawWorkerTimes(fig, results, n, layouts, layoutNames)
-% Redraws, for the grid n, each layout's run times against the number of
-% workers, one panel per layout and one line per method.
-    clf(fig);
-    done = results(~isnan(results.N) & results.n == n, :);
-    if height(done) == 0
-        return
-    end
-    [tags, labels, colors, markers] = methodStyle();
-    pAll = unique(done.workers)';
-    nL = size(layouts, 1);
-    tl = tiledlayout(fig, ceil(nL/3), min(nL, 3), 'TileSpacing', 'compact', 'Padding', 'compact');
-    for L = 1:nL
-        ax = nexttile(tl);
-        rows = sortedRows(done, done.nRows == layouts(L, 1) & done.nCols == layouts(L, 2), ...
-                          'workers');
-        ttl = sprintf('n = %d: %s (k = %d)', n, layoutNames{L}, prod(layouts(L, :)));
-        if height(rows) == 0
-            axis(ax, 'off');
-            title(ax, [ttl ', not run yet'], 'Interpreter', 'none');
-            continue
-        end
-        hl = methodLines(ax, rows.workers, rows, 'time_', tags, 1:numel(tags), colors, markers);
-        workerAxes(ax, pAll, 'Time (s)', ttl);
-        legend(ax, hl, labels, 'Location', 'best', 'Interpreter', 'none');
     end
 end
 
@@ -1013,16 +866,6 @@ function rows = sortedRows(T, mask, key)
     rows = rows(order, :);
 end
 
-function colors = sequentialColors(nColors)
-% nColors shades of one blue, light to dark, one per layout (more
-% subdomains: darker).
-    light = [0.55 0.75 0.92];
-    dark  = [0.03 0.19 0.42];
-    s = linspace(0, 1, max(nColors, 2))';
-    colors = light + s.*(dark - light);
-    colors = colors(1:nColors, :);
-end
-
 function kAxes(ax, k, yLab, ttl)
 % Log scales, ticks at the numbers of subdomains, grid, box and labels for
 % one panel against k (as logAxes in Lap2DTDriver, against n).
@@ -1032,19 +875,6 @@ function kAxes(ax, k, yLab, ttl)
     grid(ax, 'on');
     box(ax, 'on');
     xlabel(ax, 'k (number of subdomains)');
-    ylabel(ax, yLab);
-    title(ax, ttl, 'Interpreter', 'none');
-end
-
-function workerAxes(ax, p, yLab, ttl)
-% Log scales, ticks at the worker counts, grid, box and labels for one panel
-% against the number of workers.
-    set(ax, 'XScale', 'log', 'YScale', 'log');
-    xticks(ax, unique(p));
-    xlim(ax, [min(p)/1.2, max(p)*1.2]);
-    grid(ax, 'on');
-    box(ax, 'on');
-    xlabel(ax, 'Workers (cores)');
     ylabel(ax, yLab);
     title(ax, ttl, 'Interpreter', 'none');
 end
