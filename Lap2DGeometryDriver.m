@@ -61,7 +61,7 @@ omegaFixed = 0.45; % fallback, or used when useOmegaOpt is false
 splitSetup = true; % estimate setup and per-iteration times with a one-step run
 nRepeats = 2;     % fastest timed repetition and its matching solution
 useParallel = true;
-workerList = [1 2 4 8 16 24]; % set to 2 for geometry-only comparisons
+workerList = 2; % set to 2 for geometry-only comparisons
 quickTest = false; % n = 8, 16; workers <= 4
 
 saveCSV = true;       % write the results table to runName.csv after every method
