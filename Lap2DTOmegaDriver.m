@@ -60,7 +60,8 @@ a = 1;
 
 n = 512;                  % fixed grid, h = 1/n
 overlap = 0.25;           % study 1 of Lap2DTDriver: m = overlap*n
-omegaList = [-0.1, 0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.725 0.75 0.775 0.78 0.79 0.795 0.8, 0.9, 1.0, 1.1];
+omegaList = [0, 0.01, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.725, 0.75, 
+    0.775, 0.78, 0.79, 0.795, 0.8, 0.805, 0.81, 0.9, 0.99, 1.0, 1.1];
 testOmegaOpt = true;      % also compute the theoretical optimum omega and run it as one more case
 peak = 1;
 width = 1;
@@ -68,7 +69,7 @@ c = 0;
 cgTol = 1e-8;
 maxIter = 3000;           % same cap as Lap2DTDriver, for 0 < omega < 1
 maxIterUnstable = 1000;   % cap for omega <= 0 and omega >= 1, to limit time on these cases
-nRepeats = 3;             % fastest repetition and matching outputs
+nRepeats = 2;             % fastest repetition and matching outputs
 useParallel = true;
 nThreads = 2;
 quickTest = false;        % small grid and four omega values, including unstable ones
