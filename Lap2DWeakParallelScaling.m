@@ -9,7 +9,7 @@
 %% Lap2DWeakParallelScaling.m
 % Adapted from Lap2DFixedWorkersScalingSubdomains.m.
 % Weak scaling: fixed 2 x 2 subdomains and fixed physical overlap, with
-% k = 2*p subdomains for p = 1, 2, 4, 8, 16, 24 thread workers.
+% Square global domains: k = 4*p subdomains for p = 1, 4, 9, 16 thread workers.
 % For each n, N/p is approximately constant (boundary nodes are excluded).
 % Solver times include setup, exclude pool startup, assembly, reference
 % A\b, residual verification, and plotting. A\b uses all available threads
@@ -21,7 +21,7 @@
 %   scaledSpeedup    = p*Tbase/Tp (nominal constant workload per worker)
 %   workScaledSpeedup= (Np/N1)*Tbase/Tp (unknown-count adjusted)
 %   workScaledEff    = workScaledSpeedup/p
-% Optional same-problem one-worker baselines (default on) also measure
+% Optional same-problem one-worker baselines (default off) also measure
 %   speedup          = T(1,Np,kp)/Tp
 %   parallelEff      = speedup/p
 % These last two are fixed-problem speedup/efficiency along the weak-scaling
@@ -46,20 +46,17 @@ addTimestamp = true;       % add the date and time (to the minute) to the folder
 
 % The layouts, in the order they run: [rows, columns] of subdomains, each
 % xSub x ySub, so a domain is (columns*xSub) x (rows*ySub)
-layouts     = [1 2
-               2 2
-               2 4
+layouts     = [2 2
                4 4
-               4 8
-               6 8];
-workerList  = [1 2 4 8 16 24];  % matched to layout rows; k = 2*p
-layoutNames = {'1x2 strip', '2x2 squares', '2x4 rectangles', ...
-               '4x4 squares', '4x8 rectangles', '6x8 rectangles'};
-layoutMaxN  = [128 128 128 128 128 128];
+               6 6
+               8 8];
+workerList  = [1 4 9 16];      % matched to layout rows; k = 4*p
+layoutNames = {'2x2 squares', '4x4 squares', '6x6 squares', '8x8 squares'};
+layoutMaxN  = [128 128 128 128];
 xSub = 2;                  % subdomain width and height (whole numbers)
 ySub = 2;
 
-nList      = [16 32 64 128];   % the grids (h = 1/n): every layout at the first n, then the next
+nList      = [64 128];   % the grids (h = 1/n): every layout at the first n, then the next
 overlap    = 0.25;         % m = overlap*n grid layers, as Lap2DTDriver's study 1
 
 peak  = 1;                 % the Gaussian source, at the centre of each domain
@@ -68,9 +65,9 @@ c            = 0;          % Dirichlet value on the outer boundary
 cgTol        = 1e-8;      % tolerance for pcg, AS-pcg and the Schwarz iterations
 maxIter      = 3000;      % common iteration budget; large AS runs may reach this limit
 omega        = 0.45;       % relaxation parameter for additive Schwarz (below 0.5, see above)
-nRepeats     = 1;          % timed runs per method; the fastest is kept
-measureSerialBaselines = true; % false: weak metrics only, much faster
-quickTest    = false;      % true: n = 8, p = 1, 2, 4
+nRepeats     = 3;          % timed runs per method; the fastest is kept
+measureSerialBaselines = false; % false: weak metrics only, much faster
+quickTest    = false;      % true: n = 8, p = 1, 4
 saveCSV      = true;       % write the results table to runName.csv after every case
 makePlots    = true;       % plot scaling metrics, workload, time, iterations, memory, residuals
 memBudgetGB  = 29;         % memory budget, drawn on the memory plot
@@ -95,8 +92,10 @@ assert(size(layouts, 2) == 2 && numel(layoutNames) == size(layouts, 1) && ...
        'and layoutNames and layoutMaxN one entry per layout.']);
 assert(all(mod(overlap*nList, 1) == 0), 'overlap*n must be a whole number for every n.');
 assert(numel(workerList) == size(layouts, 1) && workerList(1) == 1 && ...
-       all(diff(workerList) > 0) && all(prod(layouts, 2)' == 2*workerList), ...
-       'Use increasing worker counts starting at 1, with exactly two subdomains per worker.');
+       all(diff(workerList) > 0) && all(prod(layouts, 2)' == 4*workerList), ...
+       'Use increasing worker counts starting at 1, with exactly four subdomains per worker.');
+assert(all(layouts(:,1) == layouts(:,2)) && xSub == ySub, ...
+       'Use square layouts and square subdomains.');
 assert(all(nList <= layoutMaxN(1)), 'The one-worker layout must run at every n.');
 assert(nRepeats >= 1 && mod(nRepeats,1) == 0, 'nRepeats must be a positive integer.');
 
@@ -158,7 +157,7 @@ assert(~isempty(ver('parallel')), 'Parallel Computing Toolbox is required.');
 maxNumCompThreads('automatic');
 allCompThreads = maxNumCompThreads;
 fprintf('Available computational threads: %d\n', allCompThreads);
-fprintf('Worker counts: %s; two subdomains per worker.\n', mat2str(workerList));
+fprintf('Worker counts: %s; four subdomains per worker.\n', mat2str(workerList));
 fprintf('Same-problem serial baselines enabled: %d\n', measureSerialBaselines);
 fprintf('Pool startup and warm-up are excluded from solver times.\n');
 % Warm up first pool before measuring memory. Other newly created pools are
@@ -968,7 +967,7 @@ function [xs, ys, Z] = gridField(v, gridInds, h, maxPts, reduce)
 end
 
 function drawSubdomainSummary(fig, results, memBudgetGB)
-% Redraws the summary against the worker count p (k = 2*p) from the cases
+% Redraws the summary against the worker count p (k = 4*p) from the cases
 % done so far, one row of panels per n: the iterations of the four
 % iterative methods and the runtime and peak memory of the five compared
 % solvers. A\b is only a reference solution, not a performance comparator.
@@ -994,7 +993,7 @@ function drawSubdomainSummary(fig, results, memBudgetGB)
         % Run time
         ax = nexttile(tl);
         hl = methodLines(ax, rows.workers, rows, 'time_', tags, compared, colors, markers);
-        workerAxes(ax, done.workers, 'Time (s)', sprintf('n = %d: run time (k = 2p)', n));
+        workerAxes(ax, done.workers, 'Time (s)', sprintf('n = %d: run time (k = 4p)', n));
         statusLegend(ax, hl, labels(compared), 'northwest');
 
         % Peak memory of each method, with the memory budget as a dashed line
@@ -1154,7 +1153,7 @@ function workerAxes(ax, p, yLab, ttl)
     xlim(ax, [min(p)/1.25, max(p)*1.25]);
     grid(ax, 'on');
     box(ax, 'on');
-    xlabel(ax, 'p (workers), k = 2p');
+    xlabel(ax, 'p (workers), k = 4p');
     ylabel(ax, yLab);
     title(ax, ttl, 'Interpreter', 'none');
 end
