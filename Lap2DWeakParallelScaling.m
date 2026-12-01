@@ -14,6 +14,17 @@
 % Solver times include setup, exclude pool startup, assembly, reference
 % A\b, residual verification, and plotting. A\b uses all available threads
 % as a reference only, not as a scaling comparator.
+% Additive Schwarz runs at each case's theoretical optimum omega
+% (useOmegaOpt). It is the Richardson iteration u <- u + omega*B*(b - A*u),
+% B = sum_k R_k'*inv(A(Jk,Jk))*R_k, so each sweep multiplies the error by
+% I - omega*P, P = B*A, whose eigenvalues lie in [lambdaMin, lambdaMax];
+% max|1 - omega*lambda| is smallest at omega_opt = 2/(lambdaMin + lambdaMax).
+% eigs estimates lambdaMin and lambdaMax once per case, on all threads,
+% after the reference A\b (excluded from the solver times; recorded as
+% time_eigs). Where four subdomains meet, lambdaMax = 4, so omega_opt is
+% just below 0.5 on every layout here. omegaFixed is used instead when
+% useOmegaOpt is false or eigs fails. The serial baselines use their case's
+% omega.
 %
 % For each method and fixed n, let Tbase = T(1,N1,k1), and Tp be the
 % measured time on p workers for the enlarged problem (Np,kp).
@@ -38,7 +49,7 @@
 clear; clc;
 
 %% Settings
-runName      = 'weak_parallel_scaling_study';  % names this run's folder and files,
+runName      = 'final_fixed_workload_scaling_study';  % names this run's folder and files,
                                      % e.g. 'Nov_30_Overnight_Scalability_Test'
 addTimestamp = true;       % add the date and time (to the minute) to the folder name, so no
                            % run overwrites another; false: a folder of the same name is
@@ -64,7 +75,10 @@ width = 1;
 c            = 0;          % Dirichlet value on the outer boundary
 cgTol        = 1e-8;      % tolerance for pcg, AS-pcg and the Schwarz iterations
 maxIter      = 3000;      % common iteration budget; large AS runs may reach this limit
-omega        = 0.45;       % relaxation parameter for additive Schwarz (below 0.5, see above)
+useOmegaOpt  = true;       % true: additive Schwarz at each case's theoretical optimum omega,
+                           % 2/(lambda_min + lambda_max) from eigs; false: omegaFixed on every case
+omegaFixed   = 0.45;       % used when useOmegaOpt is false (or eigs fails); any omega below 0.5
+                           % converges on every layout here (lambda_max = 4)
 nRepeats     = 3;          % timed runs per method; the fastest is kept
 measureSerialBaselines = false; % false: weak metrics only, much faster
 quickTest    = false;      % true: n = 8, p = 1, 4
@@ -164,8 +178,9 @@ fprintf('Pool startup and warm-up are excluded from solver times.\n');
 % warmed using the same small system, outside the timers.
 [A0, b0, Ik0, Gamma0, Jk0] = Lap2D_kRectangles(xSub, ySub, 4, 4, ...
                                                GaussSource(2, 2, peak, width), c, 1, 2);
-configurePool(1, A0, b0, Ik0, Gamma0, Jk0, cgTol, maxIter, omega);
+configurePool(1, A0, b0, Ik0, Gamma0, Jk0, cgTol, maxIter, omegaFixed);
 maxNumCompThreads(allCompThreads);
+[~, ~] = schwarzSpectrum(A0, Jk0);   % eigs' first call, outside every timer
 
 % Peak memory per step: the peak is reset before each step and read after it
 memTracking = resetPeakMemory() && isfinite(peakMemoryGB());
@@ -194,7 +209,8 @@ domainCol = cell(nCases, 1);        % the CSV's 'domain' column: each case's lay
 % The columns of Lap2DTDriver's, Lap2DGeometryDriver's and
 % Lap2DTOverlapDriver's CSVs (see csvColumns), after the text column
 % 'domain', so the CSVs can be stacked, then this driver's own
-colNames = [csvColumns(), scalabilityColumns(), residualColumns(), weakScalingColumns()];
+colNames = [csvColumns(), scalabilityColumns(), residualColumns(), weakScalingColumns(), ...
+            omegaOptColumns()];
 col = cell2struct(num2cell(1:numel(colNames)), colNames, 2);   % col.time_pcg = that column's index
 res = nan(nCases, numel(colNames));
 
@@ -234,7 +250,7 @@ for n = nList
             continue
         end
         nThreads = workerList(L);
-        nWorkers = configurePool(nThreads, A0, b0, Ik0, Gamma0, Jk0, cgTol, maxIter, omega);
+        nWorkers = configurePool(nThreads, A0, b0, Ik0, Gamma0, Jk0, cgTol, maxIter, omegaFixed);
         maxNumCompThreads(allCompThreads);  % untimed assembly/reference
         fprintf('\nWeak scaling case: n = %d, p = %d, k = %d\n', n, nThreads, prod(layouts(L,:)));
         t = t + 1;
@@ -254,6 +270,7 @@ for n = nList
         % x1, y1, x2, y2 and a (a T-shape's sizes) stay empty
         res(t, [col.n, col.m, col.h, col.study]) = [n, m, h, 6];
         res(t, col.cgTol) = cgTol;
+        omega = omegaFixed;        % until this case's omega_opt is known (below)
         res(t, [col.k, col.nRows, col.nCols, col.xSub, col.ySub, col.c, col.omega, ...
                 col.workers, col.poolWorkers]) = [k, nRows, nCols, xSub, ySub, c, omega, ...
                                                   nThreads, nWorkers];
@@ -295,6 +312,40 @@ for n = nList
             end
             res(t, col.mem_direct) = memPeak();
             clear out
+
+            % Additive Schwarz's omega: this case's theoretical optimum
+            % 2/(lambdaMin + lambdaMax), from the extreme eigenvalues of P = B*A
+            % (eigs, on all threads, outside every solver timer), or omegaFixed
+            try
+                tEig = tic;
+                [lambdaMin, lambdaMax, eigFlag] = schwarzSpectrum(A, Jk);
+                res(t, [col.lambdaMin, col.lambdaMax, col.omegaOpt, col.time_eigs]) = ...
+                    [lambdaMin, lambdaMax, 2/(lambdaMin + lambdaMax), toc(tEig)];
+                if eigFlag ~= 0
+                    notes{end + 1} = ['eigs did not reach its tolerance, so omega_opt may ' ...
+                                      'be inexact']; %#ok<SAGROW>
+                end
+            catch err
+                notes{end + 1} = sprintf('eigs failed, so omega_opt is unknown: %s', ...
+                                         err.message); %#ok<SAGROW>
+            end
+            if useOmegaOpt
+                if isfinite(res(t, col.omegaOpt))
+                    omega = res(t, col.omegaOpt);
+                else
+                    notes{end + 1} = sprintf('additive Schwarz uses omegaFixed = %g instead', ...
+                                             omegaFixed); %#ok<SAGROW>
+                end
+            end
+            res(t, col.omega) = omega;
+            if isfinite(res(t, col.lambdaMax)) && omega >= 2/res(t, col.lambdaMax)
+                notes{end + 1} = sprintf(['omega = %g is not below 2/lambda_max = %.3g, so ' ...
+                                          'additive Schwarz will not converge'], omega, ...
+                                         2/res(t, col.lambdaMax)); %#ok<SAGROW>
+            end
+            fprintf(['   lambda_min(P) = %.4g, lambda_max(P) = %.4g (eigs: %.1f s), so ' ...
+                     'omega_opt = %.4g; additive Schwarz uses omega = %.4g\n'], ...
+                    res(t, [col.lambdaMin, col.lambdaMax, col.time_eigs, col.omegaOpt]), omega);
 
             % The other methods on nThreads computational threads (and the
             % pool of nThreads workers)
@@ -405,7 +456,7 @@ for n = nList
             % Only measure a serial baseline for methods that converged on p
             % workers; otherwise a speedup would be undefined anyway.
             fprintf('   Measuring same-problem one-worker baselines (p = %d, k = %d) ...\n', nThreads, k);
-            configurePool(1, A0, b0, Ik0, Gamma0, Jk0, cgTol, maxIter, omega);
+            configurePool(1, A0, b0, Ik0, Gamma0, Jk0, cgTol, maxIter, omegaFixed);
             serialRuns = {[], ...
                     @() icholPcg(A, b, cgTol, maxIter), ...
                     @() Substructuring(A, b, Ik, Gamma, false), ...
@@ -654,9 +705,9 @@ function names = scalabilityColumns()
 %                     columns
 %   xSub, ySub        the size of each subdomain; the domain is
 %                     (nCols*xSub) x (nRows*ySub)
-%   c, omega          the Dirichlet value and the relaxation parameter of
-%                     additive Schwarz (Lap2DTDriver, Lap2DGeometryDriver
-%                     and Lap2DTOverlapDriver use c = 1 and omega = 0.5)
+%   c, omega          the Dirichlet value and the relaxation parameter
+%                     additive Schwarz used (the case's omega_opt, or
+%                     omegaFixed)
 %   workers           the thread workers and computational threads of pcg,
 %                     substructuring, both Schwarz methods and AS-pcg
 %                     (nThreads; A\b runs on all cores)
@@ -675,6 +726,74 @@ function names = residualColumns()
 % Appended columns; all existing CSV column positions are preserved.
     tags = methodStyle();
     names = [{'cgTol', 'bNorm'}, strcat('absres_', tags)];
+end
+
+function names = omegaOptColumns()
+% Appended last, with the names of Lap2DScalingWorkersFixedProblem's: each
+% case's lambdaMin and lambdaMax, the extreme eigenvalues of P = B*A (from
+% eigs), omegaOpt = 2/(lambdaMin + lambdaMax), and time_eigs, how long eigs
+% took (on all threads; not part of any solver's time). The column omega
+% holds the omega additive Schwarz used.
+    names = {'lambdaMin', 'lambdaMax', 'omegaOpt', 'time_eigs'};
+end
+
+function [lambdaMin, lambdaMax, flag] = schwarzSpectrum(A, Jk)
+% The smallest and largest eigenvalues of P = B*A, the operator one sweep of
+% additive Schwarz applies, where B = sum_k R_k'*inv(A(Jk{k},Jk{k}))*R_k is
+% the correction addSchwarz.m computes (same subdomains, same Cholesky
+% factorizations). P is self-adjoint in the A-inner product, so its
+% eigenvalues are real and positive. eigs finds each end of the spectrum with
+% Krylov iterations; each iteration applies P once (a product with A and one
+% solve per subdomain). The transposed factors are formed once here, rather
+% than by L{k}'\ in every application. With one subdomain P = I, so both
+% are 1. flag is 0 when both eigenvalues reached eigs's tolerance.
+    N = size(A, 1);
+    K = numel(Jk);
+    if K == 1
+        lambdaMin = 1;
+        lambdaMax = 1;
+        flag = 0;
+        return
+    end
+    L = cell(1, K);
+    U = cell(1, K);
+    p = cell(1, K);
+    for k = 1:K
+        [L{k}, fail, p{k}] = chol(A(Jk{k}, Jk{k}), 'lower', 'vector');
+        if fail ~= 0
+            error('A(Jk{%d}, Jk{%d}) is not positive definite', k, k);
+        end
+        U{k} = L{k}';
+    end
+    applyP = @(x) applyB(A*x, Jk, L, U, p);
+    oldRng = rng;          % a fixed start vector, so runs are repeatable,
+    rng(0);                % without changing the caller's random numbers
+    v0 = randn(N, 1);
+    rng(oldRng);
+    opts = {'IsFunctionSymmetric', false, 'Tolerance', 1e-8, 'MaxIterations', 500, ...
+            'SubspaceDimension', min(30, N - 1), 'StartVector', v0, 'FailureTreatment', 'keep'};
+    [~, dMax, flagMax] = eigs(applyP, N, 1, 'largestreal', opts{:});
+    [~, dMin, flagMin] = eigs(applyP, N, 1, 'smallestreal', opts{:});
+    lambdaMax = real(dMax);
+    lambdaMin = real(dMin);
+    flag = max(flagMax, flagMin);
+    if ~(isfinite(lambdaMin) && isfinite(lambdaMax) && 0 < lambdaMin && lambdaMin <= lambdaMax)
+        error('eigs returned lambdaMin = %g, lambdaMax = %g', lambdaMin, lambdaMax);
+    end
+end
+
+function y = applyB(r, Jk, L, U, p)
+% y = B*r: the sum over the subdomains of the local solves
+% A(Jk{k},Jk{k}) \ r(Jk{k}), with the Cholesky factors L{k}, U{k} = L{k}'
+% and their permutation vectors p{k}, as in addSchwarz.m
+    y = zeros(size(r));
+    for k = 1:numel(Jk)
+        rk = r(Jk{k});
+        z = U{k} \ (L{k} \ rk(p{k}));
+        dk = zeros(size(rk));
+        dk(p{k}) = z;
+        y(Jk{k}) = y(Jk{k}) + dk;
+    end
 end
 
 function [tags, labels, colors, markers] = methodStyle()
