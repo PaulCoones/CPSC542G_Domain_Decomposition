@@ -47,7 +47,7 @@ geoms = {
 };
 
 % Every geometry is run at each n, then each worker count.
-nList = [8 16 32 64 128];
+nList = [16 32 64 128 256 512 768 1024 1152];
 overlap = 0.25;    % m = overlap*n grid layers, as in study 1 of Lab2DTDriver
 peak = 1;
 width = 1;
