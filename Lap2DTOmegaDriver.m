@@ -48,7 +48,7 @@
 clear; clc;
 
 %% Settings
-runName = 'omega_relaxation_test_refined_nov30th';
+runName = 'final_omega_test';
 addTimestamp = true;
 
 domainName = 'T-shape';
@@ -61,7 +61,8 @@ a = 1;
 n = 512;                  % fixed grid, h = 1/n
 overlap = 0.25;           % study 1 of Lap2DTDriver: m = overlap*n
 omegaList = [0.01, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.725, 0.75, ...
-    0.775, 0.78, 0.79, 0.795, 0.8, 0.805, 0.81, 0.9, 0.99, 1.0, 1.1];
+    0.775, 0.78, 0.79, 0.7925, 0.795, 0.7975, 0.8, 0.8025, 0.805, 0.8075, ...
+    0.81, 0.9, 0.99, 1.0, 1.01, 1.1];
 testOmegaOpt = true;      % also compute the theoretical optimum omega and run it as one more case
 peak = 1;
 width = 1;
