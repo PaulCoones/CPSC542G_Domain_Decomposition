@@ -1,45 +1,32 @@
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
-%%%% AI-GENERATED DRIVER %%%%
-%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%    AI ACKNOWLEDGEMENT     %%%
+%%%    ------------------     %%%
+%%%  CREATED IN PART THROUGH  %%%
+%%%    THE COMBINED USE OF    %%%
+%%%    CLAUDE AND CHATGPT     %%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-%% Lab2DGeometryDriver.m
-% Compare pcg (incomplete Cholesky preconditioner), substructuring (S formed
-% explicitly) and multiplicative and additive Schwarz on composite domains
-% built by Lap2DTshape, at each n in nList, with the Schwarz overlap
-% m = overlap*n grid layers (the overlap rule of Lab2DTDriver's study 1).
-% The method settings, timing, thread limits, peak-memory measurement,
-% output folders, figure handling and CSV columns are the same as in
-% Lab2DTDriver, so the two CSVs can be stacked; each row starts with its
-% geometry (domain, x1, y1, x2, y2, a).
-% A\b is the reference for every error, computed (and timed) once per case.
-% The CSV, the console table and the plots are saved after each method, so
-% an interrupted run keeps what it finished. Only the current system, the
-% direct reference and the current method's solution are kept in memory.
-% Each run gets its own folder, named by runName (with the date and time,
-% to the minute, added unless addTimestamp is false), holding runName.csv,
-% the plots in runName_plots, a log of everything printed in
-% runName_log.txt and what visualizeMySolution prints for each solution
-% plot (the errors against A\b in several norms, residuals and subdomain
-% sizes) in runName_solution_stats.txt. It is written locally ('DD results'
-% in the current folder, by default), and after every case its new and
-% changed files are copied to the same folder in your MATLAB Drive.
-% No figure window ever opens: every figure is drawn hidden, saved (.png
-% and .fig; the .fig files open visible) and closed.
-% pcg, substructuring and both Schwarz methods run on nThreads computational
-% threads, with nThreads thread workers for the parfor loops; building the
-% system, A\b and the plots use all cores. Peak memory needs Linux;
-% elsewhere those columns stay empty.
-% Compatible with the latest 925-line visualizeMySolution supplied
-% on 2026-11-28: 23 inputs, 3 outputs, explicit axes, invisible figures.
-% The visualizer itself is not modified by this driver.
-% The source is centred on the middle of the interface, (a + x2/2, y1), and
-% every iterative method (pcg and both Schwarz methods) starts from a zero
-% initial guess.
+%% Lap2DGeometryDriver.m
+% Geometry comparison aligned with VaryingWorkersVaryingSubdomains.m.
+% Eight original two-subdomain geometries, fixed physical overlap, all requested
+% worker counts at each mesh resolution. The source remains interface-centred.
+% Shared CSV columns are kept in the same order as the reference driver.
+% study=1 retains the fixed physical overlap convention used by the old driver.
+% A direct reference is computed once per case on all cores; A\b is also timed
+% at each p for CSV consistency but excluded from solver comparison plots.
+% Optimal additive Schwarz omega is estimated once per case via matrix-free
+% eigs on B*A, outside solver timings; time_eigs records that cost separately.
+% Failed or unreliable eigs estimates fall back to omegaFixed.
+% Setup/per-iteration times are estimates from a separate one-step run.
+% Individual solution plots are made only at the first available worker count;
+% CSV checkpoints and per-worker summary plots retain all worker counts.
+% Requires Lap2DTshape, GaussSource, Substructuring, multSchwarz, addSchwarz,
+% addSchwarzPCG and visualizeMySolution (when visualize=true).
 
 clear; clc;
 
 %% Settings
-runName = 'massive_geometry_test';   % names this run's folder and files,
+runName = 'geometry_scaling_optimal_omega';   % names this run's folder and files,
                                    % e.g. 'Nov_28_Overnight_Geometry_Test'
 addTimestamp = true;   % add the date and time (to the minute) to the folder name, so no run
                        % overwrites another; false: a folder of the same name is reused, its
@@ -59,30 +46,27 @@ geoms = {
     'Wide T',        8, 1, 2, 2, 3
 };
 
-% Every geometry is run at one n before the next n starts, smallest n
-% first. Each geometry has about 12n^2 unknowns (the two squares 8n^2):
-% about 19.7 million at n = 1280, the size of Lab2DTDriver's largest case,
-% which fits the 29 GB memory budget.
-nList = [16 32 64 128 256 512 768 1024 1152 1280];
+% Every geometry is run at each n, then each worker count.
+nList = [8 16 32 64 128];
 overlap = 0.25;    % m = overlap*n grid layers, as in study 1 of Lab2DTDriver
 peak = 1;
 width = 1;
 sourceOnInterface = true;   % centre the source on the middle of the interface, (a + x2/2, y1)
 c = 0;             % Dirichlet value on the outer boundary
 
-cgTol = 1e-10;     % tolerance for pcg and the Schwarz iterations
-maxIter = 8000;    % iteration limit for pcg and both Schwarz methods, as in Lab2DTDriver:
-                   % a safety stop above what any of them needs
-omega = 0.5;       % relaxation parameter for additive Schwarz, as in Lab2DTDriver
-nRepeats = 2;      % timed runs per method; the fastest is kept
-useParallel = true;   % run the parfor loops on a thread pool (Parallel Computing Toolbox)
-nThreads = 2;      % thread workers in that pool (one per subdomain), and the
-                   % computational threads of pcg, substructuring and both
-                   % Schwarz methods; A\b gets all of them
-quickTest = false; % true: run only the smallest n, for every geometry
+cgTol = 1e-8;      % relative residual tolerance
+maxIter = 3000;    % common iteration budget
+useOmegaOpt = true; % use estimated spectral optimum for each geometry and n
+omegaFixed = 0.45; % fallback, or used when useOmegaOpt is false
+splitSetup = true; % estimate setup and per-iteration times with a one-step run
+nRepeats = 2;     % fastest timed repetition and its matching solution
+useParallel = true;
+workerList = [1 2 4 8 16 24]; % set to 2 for geometry-only comparisons
+quickTest = false; % n = 8, 16; workers <= 4
 
 saveCSV = true;       % write the results table to runName.csv after every method
 makePlots = true;     % per-n summary: run time, error, residual, iterations and peak memory
+maxDenseGB = 20;    % maximum estimated dense Schur complement and solve copy (GiB)
 memBudgetGB = 29;     % memory budget, drawn on the memory panel
 visualize = true;     % plot each method's solution with visualizeMySolution
 plotFormats = {'png','fig'};   % file types each figure is saved as
@@ -92,8 +76,14 @@ resultsRoot = '';     % MATLAB Drive folder they are copied to; '' = 'DD results
 opts.type = 'ict';    % pcg's incomplete Cholesky preconditioner, as in Lab2DTDriver
 opts.droptol = 1e-3;
 validateattributes(nRepeats,{'numeric'},{'scalar','integer','positive'});
+validateattributes(omegaFixed,{'numeric'},{'scalar','real','finite','positive'});
+validateattributes(workerList,{'numeric'},{'vector','integer','positive','finite'});
+assert(numel(unique(workerList)) == numel(workerList), 'Worker counts must be unique.');
+workerList = sort(workerList(:).');
+assert(all(mod(overlap*nList,1)==0), 'overlap*n must be integral.');
 if quickTest
-    nList = nList(1);
+    nList = [8 16];
+    workerList = workerList(workerList <= 4);
 end
 
 %% Output folders: one per run, written locally and copied to MATLAB Drive
@@ -148,292 +138,264 @@ if ~isempty(driveDir)
 end
 tAll = tic;
 
-%% Parallel pool and compatibility checks
-% A thread pool with exactly nThreads workers, as in Lab2DTDriver. Any other
-% pool that is already open (process-based, or a different size) is shut
-% down and replaced.
-nWorkers = 0;
-if useParallel && ~isempty(ver('parallel'))
-    try
-        pool = gcp('nocreate');
-        if ~isempty(pool) && ~(isa(pool,'parallel.ThreadPool') && pool.NumWorkers == nThreads)
-            delete(pool);                          % wrong kind of pool, or wrong size
-            pool = [];
-        end
-        if isempty(pool)
-            pool = parpool('Threads',nThreads);    % the size argument needs R2022b or later
-        end
-        nWorkers = pool.NumWorkers;
-    catch err
-        warning('Lab2DGeometryDriver:noPool','Could not start a thread pool: %s',err.message);
+%% Cores and compatibility checks
+maxNumCompThreads('automatic');
+allCompThreads = maxNumCompThreads;
+usePool = useParallel && ~isempty(ver('parallel'));
+if usePool
+    tooMany = workerList > allCompThreads;
+    if any(tooMany)
+        fprintf('Skipping worker counts above %d cores: %s\n',allCompThreads,mat2str(workerList(tooMany)));
+        workerList = workerList(~tooMany);
     end
+else
+    tooMany = workerList > allCompThreads;
+    workerList = workerList(~tooMany);
+    fprintf('No thread pool is requested by this driver; worker count denotes computational threads only.\n');
 end
-maxNumCompThreads('automatic');      % all cores, undoing any limit left from an earlier run
-allCompThreads = maxNumCompThreads;  % for building the systems, A\b and the plots
-fprintf(['Thread workers: %d (0 means no pool). Computational threads: %d for building the ' ...
-         'systems, A\\b and the plots; %d for pcg, substructuring and both Schwarz methods\n'], ...
-        nWorkers,allCompThreads,nThreads);
-assert(nargout('multSchwarz') >= 2 || nargout('multSchwarz') < 0, ...
-    'multSchwarz must return [u,iter].');
-assert(nargout('addSchwarz') >= 2 || nargout('addSchwarz') < 0, ...
-    'addSchwarz must return [u,iter].');
+assert(~isempty(workerList),'No requested worker count is available.');
+assert(exist('addSchwarzPCG','file') ~= 0,'addSchwarzPCG.m must be on the MATLAB path.');
+fprintf('Requested workers: %s; all-core assembly/reference/eigs: %d.\n',mat2str(workerList),allCompThreads);
+fprintf('useOmegaOpt = %d; omegaFixed = %g; splitSetup = %d.\n',useOmegaOpt,omegaFixed,splitSetup);
 
 %% Initialize the study
 [gIdx,nIdx] = ndgrid(1:size(geoms,1),1:numel(nList));
 nCol = nList(nIdx);
-cases = [gIdx(:),nCol(:)];          % smallest n first, every geometry at each n
+cases = [gIdx(:),nCol(:)];
 nCases = size(cases,1);
-domainCol = geoms(cases(:,1),1);    % the CSV's 'domain' column
-methodTags = {'pcg','Substructuring','multSchwarz','addSchwarz'};   % as in the column names
-methodLabels = {'pcg (ichol)','Substructuring','Multiplicative Schwarz','Additive Schwarz'};
-shortLabels = {'pcg','Sub','MS','AS'};
-
-% The same columns as Lab2DTDriver's CSV (see csvColumns), after the text
-% column 'domain', so the two CSVs can be stacked
-colNames = csvColumns();
-col = cell2struct(num2cell(1:numel(colNames)),colNames,2);   % col.time_pcg = that column's index
-res = nan(nCases,numel(colNames));
+nTotal = nCases*numel(workerList);
+domainCol = cell(nTotal,1);
+methodTags = {'pcg','Substructuring','multSchwarz','addSchwarz','ASpcg'};
+methodLabels = {'pcg (ichol)','Substructuring','Multiplicative Schwarz','Additive Schwarz','AS-pcg'};
+colNames = [csvColumns(),scalabilityColumns(),residualColumns(),fixedProblemColumns()];
+col = cell2struct(num2cell(1:numel(colNames)),colNames,2);
+res = nan(nTotal,numel(colNames));
 results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,0);
 
-fprintf(['\nerr = ||u - A\\b||_2 / ||A\\b||_2; relres = ||b - A*u||_2 / ||b||_2 (absolute if ' ...
-         'b = 0); times in seconds (setup included), fastest of %d runs\n'],nRepeats);
-fprintf(['status: 1 converged, 0 not converged, -1 failed, NaN not run; peak = the most ' ...
-         'memory MATLAB used in the case, in GB (the peak of each step is in the CSV)\n']);
-
-%% Warm-up (outside timing): the first call of each code path is slower
-[A0,b0,I10,I20,Gamma0,J10,J20] = Lap2DTshape(4,2,2,2,1,2, ...
-    GaussSource(2,2,peak,width),c,1);
-x0 = A0\b0; %#ok<NASGU>
-for j = 1:numel(methodTags)
+%% Warm-up and memory measurement
+[A0,b0,I10,I20,Gamma0,J10,J20] = Lap2DTshape(4,2,2,2,1,2,GaussSource(2,2,peak,width),c,1);
+warm = {A0,b0,{I10,I20},Gamma0,{J10,J20}};
+clear A0 b0 I10 I20 Gamma0 J10 J20
+if useOmegaOpt
     try
-        solveMethod(methodTags{j},A0,b0,{I10,I20},Gamma0,{J10,J20}, ...
-            cgTol,maxIter,omega,opts);
+        schwarzSpectrum(warm{1},warm{5});
     catch err
-        fprintf('Warm-up for %s failed: %s\n',methodLabels{j},err.message);
+        fprintf('Spectrum warm-up failed: %s\n',err.message);
     end
 end
-clear A0 b0 x0 I10 I20 Gamma0 J10 J20
-
-% Peak memory per step: the peak is reset before each step and read after it
 memTracking = resetPeakMemory() && isfinite(peakMemoryGB());
 if memTracking
     resetMem = @resetPeakMemory;
-    memPeak  = @peakMemoryGB;
-    fprintf('Peak memory is measured for every step; MATLAB uses %.1f GB after the warm-up\n', ...
-            peakMemoryGB());
+    memPeak = @peakMemoryGB;
 else
     resetMem = @() false;
-    memPeak  = @() NaN;
-    fprintf('Peak memory can''t be measured here (it needs Linux), so the mem_ columns stay empty\n');
+    memPeak = @() NaN;
 end
+fprintf('Times include setup; fastest of %d runs. Spectrum and split-time diagnostics are separate.\n',nRepeats);
 
 %% Numerical experiments
-for t = 1:nCases
-    [name,x1,y1,x2,y2,a] = geoms{cases(t,1),:};
-    n = cases(t,2);
+t = 0;
+skipped = [];
+warmed = [];
+for caseID = 1:nCases
+    [name,x1,y1,x2,y2,a] = geoms{cases(caseID,1),:};
+    n = cases(caseID,2);
     m = overlap*n;
     h = 1/n;
-    % study = 1: m = overlap*n, the overlap rule of Lab2DTDriver's study 1
-    res(t,[col.x1,col.y1,col.x2,col.y2,col.a,col.n,col.m,col.h,col.study]) = ...
-        [x1,y1,x2,y2,a,n,m,h,1];
-    fprintf('\n\n%s\nCase %d of %d: %s, n = %d, m = %g\n%s\n', ...
-        repmat('=',1,80),t,nCases,name,n,m,repmat('=',1,80));
-    results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,t);
-
-    % Build the system, once for every method. Its time is recorded in its
-    % own column and is part of no method's run time.
+    fprintf('\nCase %d of %d: %s, n = %d, m = %d\n',caseID,nCases,name,n,m);
+    maxNumCompThreads(allCompThreads);
     resetMem();
     try
         gridVals = [n*[x1,y1,x2,y2,a],m];
-        assert(all(abs(gridVals-round(gridVals)) <= 1e-9), ...
-            'Discretization parameters must be integers in grid units.');
+        assert(all(abs(gridVals-round(gridVals)) <= 1e-9),'Discretization parameters must be integers in grid units.');
         sourceFcn = makeSource(x1,y1,x2,a,peak,width,sourceOnInterface);
         tBuild = tic;
         [A,b,I1,I2,Gamma,J1,J2] = Lap2DTshape(x1,y1,x2,y2,a,n,sourceFcn,c,m);
-        res(t,col.time_build) = toc(tBuild);
+        buildTime = toc(tBuild);
     catch err
-        res(t,col.mem_build) = memPeak();
         fprintf('Assembly failed: %s\n',err.message);
-        clear A b I1 I2 Gamma J1 J2
+        failedMem = memPeak();
+        for failedP = workerList
+            if ismember(failedP,skipped), continue; end
+            t = t + 1;
+            domainCol{t} = name;
+            res(t,[col.x1,col.y1,col.x2,col.y2,col.a,col.n,col.m,col.h,col.study]) = [x1,y1,x2,y2,a,n,m,h,1];
+            res(t,[col.k,col.c,col.omega,col.workers,col.cgTol,col.mem_build]) = [2,c,omegaFixed,failedP,cgTol,failedMem];
+            for failedJ = 1:numel(methodTags)
+                res(t,col.(['status_' methodTags{failedJ}])) = -1;
+            end
+        end
         results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,t);
-        printResults(results,t,nCases,shortLabels,methodTags,'Assembly failed');
         copyToDrive(runDir,driveDir);
+        clear A b I1 I2 Gamma J1 J2
         continue
     end
-    res(t,col.mem_build) = memPeak();
+    buildMem = memPeak();
     N = size(A,1);
-    res(t,[col.N,col.NC]) = [N,numel(Gamma)];
-    results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,t);
-
-    % Reference: a direct solve of the whole system on all cores, timed as
-    % in Lab2DTDriver; every error is against it
-    uRef = [];
-    resetMem();
+    Ik = {I1,I2}; Jk = {J1,J2};
+    bNorm = norm(b,2);
+    uRef = []; tRef = NaN;
     try
-        [out,tDirect] = timeRuns(@() A\b,1,nRepeats);
-        uRef = out{1};
-        clear out
-        assert(isreal(uRef) && numel(uRef) == N && all(isfinite(uRef(:))), ...
-            'Direct reference is invalid or nonfinite.');
+        tStart = tic; uRef = A\b; tRef = toc(tStart);
+        assert(isreal(uRef) && numel(uRef)==N && all(isfinite(uRef(:))),'Invalid direct reference.');
         uRef = uRef(:);
-        res(t,col.time_direct) = tDirect;
     catch err
         uRef = [];
-        fprintf('Direct reference unavailable: %s. Errors will be NaN.\n',err.message);
+        fprintf('Reference failed: %s\n',err.message);
     end
-    clear out
-    res(t,col.mem_direct) = memPeak();
-    results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,t);
-
-    Ik = {I1,I2};
-    Jk = {J1,J2};
-
-    %% Process one method at a time
-    for j = 1:numel(methodTags)
-        tag = methodTags{j};
-        fprintf('\nRunning %s: %s, n = %d\n',methodLabels{j},name,n);
-        u = [];
-        status = -1;
-        maxNumCompThreads(nThreads);   % the compared method runs on nThreads threads
-        resetMem();
+    omega = omegaFixed;
+    spec = nan(1,4);
+    if useOmegaOpt
+        tEig = tic;
         try
-            [out,tRun] = timeRuns(@() solveMethod(tag, ...
-                A,b,Ik,Gamma,Jk,cgTol,maxIter,omega,opts),3,nRepeats);
-            [u,iter,flag] = out{:};
-            clear out
-            [relErr,relres,status] = assessSolution(u,uRef,A,b,cgTol,flag);
-            res(t,[col.(['err_' tag]),col.(['time_' tag]),col.(['relres_' tag]), ...
-                   col.(['status_' tag])]) = [relErr,tRun,relres,status];
-            if isfield(col,['iters_' tag])
-                res(t,col.(['iters_' tag])) = iter;
-            end
-            if strcmp(tag,'pcg')
-                res(t,col.flag_pcg) = flag;
-            end
-            if status ~= 1
-                fprintf('%s did not pass the convergence checks (relative residual %.3e).\n', ...
-                    methodLabels{j},relres);
+            [lambdaMin,lambdaMax,eigFlag] = schwarzSpectrum(A,Jk);
+            % With two overlapping subdomains the largest eigenvalue is 2.
+            % Keep the computed value for comparison and require reliable eigs.
+            spec = [lambdaMin,lambdaMax,2/(lambdaMin+lambdaMax),toc(tEig)];
+            if eigFlag == 0 && isfinite(spec(3)) && spec(3)>0 && spec(3)<2/spec(2)
+                omega = spec(3);
+            else
+                fprintf('Spectrum estimate did not pass checks; using omegaFixed = %g.\n',omegaFixed);
             end
         catch err
-            status = -1;
-            res(t,col.(['status_' tag])) = -1;
-            fprintf('%s failed: %s\n',methodLabels{j},err.message);
+            spec(4) = toc(tEig);
+            fprintf('Spectrum estimate failed: %s. Using omegaFixed = %g.\n',err.message,omegaFixed);
         end
-        res(t,col.(['mem_' tag])) = memPeak();
-        maxNumCompThreads(allCompThreads);   % all cores again, for the plots and the next A\b
-        clear out
-
-        % Save the results so far before plotting, even after a failure
-        results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,t);
-        printResults(results,t,nCases,shortLabels,methodTags,methodLabels{j});
-
-        % Redraw this n's summary; the summaries of earlier n are kept
-        if makePlots
-            try
-                saveSummary(results,geoms,n,methodTags,methodLabels,memBudgetGB, ...
-                    plotDir,plotFormats);
-            catch err
-                fprintf('Summary plotting failed: %s\n',err.message);
+    end
+    fprintf('N=%d, NC=%d, lambdaMin=%g, lambdaMax=%g, omegaOpt=%g, omega=%g, eigs time=%g s\n',N,numel(Gamma),spec(1),spec(2),spec(3),omega,spec(4));
+    plotted = false;
+    for p = workerList
+        if ismember(p,skipped), continue; end
+        poolSize = 0;
+        if usePool
+            poolSize = useThreadPool(p);
+            if poolSize ~= p
+                fprintf('Skipping unavailable pool size %d.\n',p);
+                skipped(end+1) = p; %#ok<SAGROW>
+                continue
             end
         end
-
-        % Plot this method's solution before the next method starts
-        if visualize && status ~= -1
-            if isempty(uRef)
-                fprintf('Solution plot skipped: no direct reference.\n');
-            else
-                reference = struct('uDirect',uRef,'directSolveTime',res(t,col.time_direct));
-                fileName = sprintf('%s_n%04d_%s',regexprep(lower(name),'[^a-z0-9]+','_'),n,tag);
+        maxNumCompThreads(p);
+        % Warm up each new pool before timing, including a recreated pool.
+        if usePool || ~ismember(p,warmed)
+            for j = 1:numel(methodTags)
+                try
+                    solveMethod(methodTags{j},warm{:},cgTol,maxIter,omegaFixed,opts);
+                catch err
+                    fprintf('Warm-up for %s failed: %s\n',methodLabels{j},err.message);
+                end
+            end
+            warmed = unique([warmed,p]);
+        end
+        t = t + 1;
+        domainCol{t} = name;
+        res(t,[col.x1,col.y1,col.x2,col.y2,col.a,col.n,col.m,col.h,col.study]) = [x1,y1,x2,y2,a,n,m,h,1];
+        res(t,[col.N,col.NC,col.time_build,col.mem_build]) = [N,numel(Gamma),buildTime,buildMem];
+        % nRows, nCols, xSub and ySub are inapplicable to unequal T subdomains.
+        res(t,[col.k,col.c,col.omega,col.workers,col.poolWorkers,col.cgTol,col.bNorm]) = [2,c,omega,p,poolSize,cgTol,bNorm];
+        res(t,[col.lambdaMin,col.lambdaMax,col.omegaOpt,col.time_eigs]) = spec;
+        resetMem();
+        try
+            [out,tDirect] = timeRuns(@() A\b,1,nRepeats);
+            [~,rr,~,ar] = assessSolution(out{1},uRef,A,b,cgTol,0);
+            res(t,[col.time_direct,col.relres_direct,col.absres_direct]) = [tDirect,rr,ar];
+        catch err
+            fprintf('Timed direct solve failed: %s\n',err.message);
+        end
+        clear out
+        res(t,col.mem_direct) = memPeak();
+        results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,t);
+        for j = 1:numel(methodTags)
+            tag = methodTags{j};
+            fprintf('Running %s: %s, n=%d, workers=%d\n',methodLabels{j},name,n,p);
+            if strcmp(tag,'Substructuring') && 16*numel(Gamma)^2/2^30 > maxDenseGB
+                fprintf('Substructuring skipped: dense Schur storage exceeds %g GiB.\n',maxDenseGB);
+                continue
+            end
+            u = []; status = -1;
+            maxNumCompThreads(p);
+            resetMem();
+            try
+                [out,tRun] = timeRuns(@() solveMethod(tag,A,b,Ik,Gamma,Jk,cgTol,maxIter,omega,opts),3,nRepeats);
+                [u,iter,flag] = out{:}; clear out
+                [relErr,relres,status,absres] = assessSolution(u,uRef,A,b,cgTol,flag);
+                res(t,[col.(['err_' tag]),col.(['time_' tag]),col.(['relres_' tag]),col.(['status_' tag]),col.(['absres_' tag])]) = [relErr,tRun,relres,status,absres];
+                if isfield(col,['iters_' tag]), res(t,col.(['iters_' tag])) = iter; end
+                if isfield(col,['flag_' tag]), res(t,col.(['flag_' tag])) = flag; end
+                fprintf('  time=%g s, iterations=%g, relres=%g, status=%d\n',tRun,iter,relres,status);
+            catch err
+                status = -1;
+                res(t,col.(['status_' tag])) = -1;
+                fprintf('%s failed: %s\n',methodLabels{j},err.message);
+            end
+            res(t,col.(['mem_' tag])) = memPeak();
+            clear out
+            % Save the full solve before the optional one-step timing diagnostic.
+            results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,t);
+            if splitSetup && isfield(col,['setup_' tag]) && isfinite(res(t,col.(['time_' tag])))
+                res(t,[col.(['setup_' tag]),col.(['periter_' tag])]) = splitTime( ...
+                    @() solveMethod(tag,A,b,Ik,Gamma,Jk,cgTol,1,omega,opts),3,nRepeats, ...
+                    res(t,col.(['time_' tag])),res(t,col.(['iters_' tag])));
+            end
+            results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,t);
+            maxNumCompThreads(allCompThreads);
+            % A compact stats entry is available even without solution figures.
+            appendText(statsFile,sprintf('\n%s | n=%d | m=%d | p=%d | %s | omega=%g | time=%g | relerr=%g | relres=%g | absres=%g | status=%g\n', ...
+                name,n,m,p,methodLabels{j},omega,res(t,col.(['time_' tag])),res(t,col.(['err_' tag])), ...
+                res(t,col.(['relres_' tag])),res(t,col.(['absres_' tag])),res(t,col.(['status_' tag]))));
+            if visualize && ~plotted && status ~= -1 && ~isempty(uRef)
+                reference = struct('uDirect',uRef,'directSolveTime',tRef);
+                fileName = sprintf('%s_n%04d_p%02d_%s',regexprep(lower(name),'[^a-z0-9]+','_'),n,p,tag);
                 plotSolution(u,A,b,I1,I2,Gamma,J1,J2,x1,y1,x2,y2,a,n,m,c,sourceFcn, ...
                     reference,methodLabels{j},name,plotDir,fileName,plotFormats,statsFile);
                 clear reference
             end
+            clear u iter flag relErr relres absres
         end
-
-        % No solution of a finished method is kept
-        clear u iter flag relErr relres
-        fprintf('%s checkpoint complete.\n',methodLabels{j});
-    end
-
-    % Copy this case's new and changed files (CSV, logs, plots) to MATLAB
-    % Drive, then free everything of this case before the next assembly
-    copyToDrive(runDir,driveDir);
-    clear A b I1 I2 Gamma J1 J2 Ik Jk uRef sourceFcn
-    fprintf('\nCase %d of %d completed.\n\n',t,nCases);
-end
-
-%% Final results (the CSV and plots were already saved after every method)
-results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,nCases);
-printResults(results,nCases,nCases,shortLabels,methodTags,'FINAL RESULTS');
-fprintf('\nTotal time: %.2f h. All results for this run are in %s\n',toc(tAll)/3600,runDir);
-if ~isempty(driveDir)
-    fprintf('and in %s\n',driveDir);
-end
-diary off
-copyToDrive(runDir,driveDir);          % the finished log
-
-%% Local functions of this driver
-function printResults(results,t,nCases,labels,tags,stage)
-% Prints the whole table so far, including rows still in progress: A\b's
-% time, then each method's time, error, residual, iterations and status,
-% then the case's peak memory (GB) and pcg's flag.
-    tableWidth = 267;
-    rule = repmat('=',1,tableWidth);
-    fprintf('\n\n%s\nCase %d of %d: %s\n%s\n',rule,t,nCases,stage,rule);
-    fprintf('%-13s %5s %5s %10s %6s | %9s |','domain','n','m','N','NC','A\b');
-    for j = 1:numel(labels), fprintf(' %-46s |',labels{j}); end
-    fprintf(' %6s %6s\n','peak','pcg');
-    fprintf('%-43s | %9s |','','time');
-    for j = 1:numel(labels)
-        fprintf(' %10s %10s %10s %6s %6s |','time','err','relres','iters','status');
-    end
-    fprintf(' %6s %6s\n','GB','flag');
-    fprintf('%s\n',repmat('-',1,tableWidth));
-    memNames = [{'mem_build','mem_direct'},strcat('mem_',tags)];
-    for r = 1:height(results)
-        fprintf('%-13s %5g %5g %10d %6d | %9.4g |',results.domain{r}, ...
-            results.n(r),results.m(r),results.N(r),results.NC(r),results.time_direct(r));
-        for j = 1:numel(tags)
-            names = strcat({'time_','err_','relres_','iters_','status_'},tags{j});
-            vals = nan(1,5);
-            for q = 1:5
-                if ismember(names{q},results.Properties.VariableNames)
-                    vals(q) = results.(names{q})(r);
-                end
+        plotted = true;
+        maxNumCompThreads(allCompThreads);
+        if makePlots
+            try
+                saveSummary(results,geoms,n,p,methodTags,methodLabels,memBudgetGB,plotDir,plotFormats);
+                if splitSetup, saveSetupSummary(results,geoms,n,p,methodTags,methodLabels,plotDir,plotFormats); end
+            catch err
+                fprintf('Summary plotting failed: %s\n',err.message);
             end
-            fprintf(' %10.4g %10.2e %10.2e %6g %6g |',vals);
         end
-        fprintf(' %6.1f %6g\n',max(results{r,memNames}),results.flag_pcg(r));
+        copyToDrive(runDir,driveDir);
     end
-    fprintf('%s\n\n',rule);
+    clear A b I1 I2 Gamma J1 J2 Ik Jk uRef sourceFcn
 end
+results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,t);
+disp(results);
+fprintf('\nTotal time: %.2f h. Results: %s\n',toc(tAll)/3600,runDir);
+diary off
+copyToDrive(runDir,driveDir);
 
-function saveSummary(results,geoms,n,tags,labels,memBudgetGB,folder,formats)
-% One summary per n, redrawn after each method: for every geometry, the run
-% time, error, true relative residual and iterations of each method (filled
-% markers: converged; hollow: not converged), and the peak memory of A\b and
-% of each method, with the memory budget. The colours and markers are those
-% of Lab2DTDriver's summary. The figure stays hidden, and it is saved and
-% closed even if saving throws an error.
-    rows = results(results.n == n,:);
+%% Local functions
+function saveSummary(results,geoms,n,p,tags,labels,memBudgetGB,folder,formats)
+% One summary per n and p, redrawn after each worker row. Filled markers
+% denote convergence, hollow markers nonconvergence. A\b is the reference
+% only and is excluded from comparisons. Figures stay hidden and are closed.
+    rows = results(results.n == n & results.workers == p,:);
     if isempty(rows), return; end
     domainNames = geoms(:,1)';
     [~,pos] = ismember(rows.domain,domainNames);
-    lineColors = lines(5);           % A\b, then the four methods
-    markers = {'o','s','^','d'};
-    dodge = [-0.18,-0.06,0.06,0.18];
-    metrics = {'time','err','relres','iters'};
+    lineColors = lines(6);           % A\b, then the five compared methods
+    markers = {'o','s','^','d','p'};
+    dodge = linspace(-0.24,0.24,numel(tags));
+    metrics = {'time','err','relres','iters','absres'};
     yLabels = {'Time (s)','||u-u_{direct}||_2 / ||u_{direct}||_2', ...
-               '||b-Au||_2 / ||b||_2','Iterations'};
-    titles = {'Run time','Relative error','True relative residual','Iterations'};
+               '||b-Au||_2 / ||b||_2','Iterations','||b-Au||_2'};
+    titles = {'Run time','Relative error','True relative residual','Iterations','True absolute residual'};
     fig = figure('Visible','off','Position',[50,50,1800,850], ...
         'Name',sprintf('Geometry summary, n = %d',n));
     cleanup = onCleanup(@() closeIfValid(fig)); %#ok<NASGU>
-    for q = 1:4
+    for q = 1:5
         ax = subplot(2,3,q,'Parent',fig);
         hold(ax,'on');
-        methods = 1:4;
-        if q == 4, methods = [1,3,4]; end      % substructuring doesn't iterate
+        methods = 1:numel(tags);
+        if q == 4, methods = [1,3,4,5]; end      % substructuring doesn't iterate
         hh = gobjects(numel(methods),1);
         for k = 1:numel(methods)
             j = methods(k);
@@ -451,25 +413,30 @@ function saveSummary(results,geoms,n,tags,labels,memBudgetGB,folder,formats)
                 'MarkerFaceColor','none','MarkerSize',7,'HandleVisibility','off');
         end
         if q ~= 4, set(ax,'YScale','log'); end
+        if q == 3, yline(ax,rows.cgTol(1),'--k','Tolerance','HandleVisibility','off'); end
+        if q == 5
+            thresholds = rows.cgTol .* rows.bNorm;
+            plot(ax,pos,thresholds,'--k','HandleVisibility','off');
+        end
         ylabel(ax,yLabels{q});
         title(ax,titles{q});
         legend(ax,hh,labels(methods),'Location','best');
         domainAxis(ax,domainNames);
     end
 
-    % Peak memory of A\b and of each method, with the memory budget
-    ax = subplot(2,3,5,'Parent',fig);
+    % Peak memory of compared methods, with the memory budget
+    ax = subplot(2,3,6,'Parent',fig);
     hold(ax,'on');
-    memNames = [{'mem_direct'},strcat('mem_',tags)];
-    memMarkers = [{'v'},markers];
-    memDodge = [-0.24,-0.12,0,0.12,0.24];
+    memNames = strcat('mem_',tags);
+    memMarkers = markers;
+    memDodge = dodge;
     hh = gobjects(numel(memNames),1);
     for k = 1:numel(memNames)
         vals = rows.(memNames{k});
         vals(~isfinite(vals) | vals <= 0) = NaN;
         hh(k) = plot(ax,pos+memDodge(k),vals,memMarkers{k}, ...
-            'LineStyle','none','Color',lineColors(k,:), ...
-            'MarkerFaceColor',lineColors(k,:),'MarkerSize',7);
+            'LineStyle','none','Color',lineColors(k+1,:), ...
+            'MarkerFaceColor',lineColors(k+1,:),'MarkerSize',7);
     end
     yline(ax,memBudgetGB,'--',sprintf('%g GB budget',memBudgetGB), ...
         'Color',[0.5 0.5 0.5],'LabelHorizontalAlignment','left');
@@ -479,11 +446,37 @@ function saveSummary(results,geoms,n,tags,labels,memBudgetGB,folder,formats)
     ylim(ax,[min(mem)/1.5,max(mem)*1.5]);      % keeps the budget line in view
     ylabel(ax,'Peak memory (GB)');
     title(ax,'Peak memory');
-    legend(ax,hh,[{'A\b'},labels],'Location','best','Interpreter','none');
+    legend(ax,hh,labels,'Location','best','Interpreter','none');
     domainAxis(ax,domainNames);
 
-    sgtitle(fig,sprintf('Geometry study, n = %d (h = %.3g)',n,1/n));
-    saveFigure(fig,folder,sprintf('summary_n%04d',n),formats);
+    sgtitle(fig,sprintf('Geometry study, n = %d (h = %.3g), p = %d',n,1/n,p));
+    saveFigure(fig,folder,sprintf('summary_n%04d_p%02d',n,p),formats);
+end
+
+function saveSetupSummary(results,geoms,n,p,tags,labels,folder,formats)
+    rows = results(results.n==n & results.workers==p,:);
+    if isempty(rows), return; end
+    names = geoms(:,1)';
+    [~,pos] = ismember(rows.domain,names);
+    fig = figure('Visible','off','Position',[50,50,1800,850]);
+    cleanup = onCleanup(@() closeIfValid(fig)); %#ok<NASGU>
+    which = [1,3,4,5];
+    for i = 1:numel(which)
+        j = which(i); tag = tags{j};
+        ax = subplot(2,2,i,'Parent',fig);
+        setupT = rows.(['setup_' tag]);
+        solveT = rows.(['periter_' tag]).*rows.(['iters_' tag]);
+        solveT(rows.(['iters_' tag])<=1 & isfinite(setupT)) = 0;
+        bad = rows.(['status_' tag])~=1;
+        setupT(bad)=NaN; solveT(bad)=NaN;
+        vals = nan(numel(names),2);
+        vals(pos,:) = [setupT,solveT];
+        bar(ax,vals,'stacked');
+        domainAxis(ax,names); ylabel(ax,'Time (s)'); title(ax,labels{j});
+        legend(ax,{'Estimated setup','Estimated iteration time'},'Location','best');
+    end
+    sgtitle(fig,sprintf('Setup and iterations, n=%d, p=%d',n,p));
+    saveFigure(fig,folder,sprintf('setup_iterations_n%04d_p%02d',n,p),formats);
 end
 
 function domainAxis(ax,domainNames)
@@ -526,6 +519,8 @@ function [u,iter,flag] = solveMethod(tag,A,b,Ik,Gamma,Jk,tol,maxIter,omega,opts)
             [u,iter] = multSchwarz(A,b,Jk,tol,maxIter,zeros(size(b)));
         case 'addSchwarz'
             [u,iter] = addSchwarz(A,b,Jk,tol,maxIter,zeros(size(b)),omega);
+        case 'ASpcg'
+            [u,flag,~,iter] = addSchwarzPCG(A,b,Jk,tol,maxIter);
         otherwise
             error('Unknown method: %s',tag);
     end
@@ -546,10 +541,7 @@ function sourceFcn = makeSource(x1,y1,x2,a,peak,width,onInterface)
     end
 end
 
-%% Local functions shared by Lab2DTDriver and Lab2DGeometryDriver
-% The functions from here to the end of the file are the same in both
-% drivers. Keep the two copies identical, so that both drivers judge,
-% record, save and plot their results the same way.
+%% CSV schema shared with VaryingWorkersVaryingSubdomains.m
 
 function names = csvColumns()
 % The numeric columns of the results CSV, after the text column 'domain'
@@ -579,6 +571,200 @@ function names = csvColumns()
              'relres_addSchwarz', 'status_addSchwarz'};
 end
 
+function names = scalabilityColumns()
+% The columns of Lap2DFixedWorkersScalingSubdomains's CSV after the shared
+% ones of csvColumns (the same names, so the CSVs can be stacked):
+%   k, nRows, nCols   the number of subdomains, in nRows rows and nCols
+%                     columns
+%   xSub, ySub        the size of each subdomain; the domain is
+%                     (nCols*xSub) x (nRows*ySub)
+%   c, omega          the Dirichlet value and the relaxation parameter
+%                     additive Schwarz used (the case's omega_opt, or
+%                     omegaFixed)
+%   workers           the worker count: the thread workers and the
+%                     computational threads every method had
+%   poolWorkers       the size of the thread pool that ran (0: none, so the
+%                     parfor loops ran on one core)
+%   relres_direct     the true relative residual of A\b: about the smallest
+%                     any method can reach
+%   *_ASpcg           pcg preconditioned by additive Schwarz, as for pcg
+    names = {'k', 'nRows', 'nCols', 'xSub', 'ySub', 'c', 'omega', 'workers', ...
+             'poolWorkers', 'relres_direct', ...
+             'err_ASpcg', 'time_ASpcg', 'iters_ASpcg', 'mem_ASpcg', ...
+             'relres_ASpcg', 'status_ASpcg', 'flag_ASpcg'};
+end
+
+function names = residualColumns()
+% Appended columns; all existing CSV column positions are preserved.
+    tags = methodStyle();
+    names = [{'cgTol', 'bNorm'}, strcat('absres_', tags)];
+end
+
+function names = fixedProblemColumns()
+% This driver's own columns of the results CSV, after the shared, scalability
+% and residual ones:
+%   lambdaMin, lambdaMax  the extreme eigenvalues of P = B*A, the operator of
+%                         additive Schwarz, for the case (from eigs)
+%   omegaOpt              2/(lambdaMin + lambdaMax), the case's theoretical
+%                         optimum omega (the column omega holds the one used)
+%   time_eigs             how long eigs took (once per case, on all cores;
+%                         not part of additive Schwarz's run time)
+%   setup_*, periter_*    for pcg, both Schwarz methods and AS-pcg: the setup
+%                         time and the time per iteration (see splitTime);
+%                         the iterations took periter_* x iters_* in all
+    iterTags = {'pcg', 'multSchwarz', 'addSchwarz', 'ASpcg'};
+    names = [{'lambdaMin', 'lambdaMax', 'omegaOpt', 'time_eigs'}, ...
+             strcat('setup_', iterTags), strcat('periter_', iterTags)];
+end
+
+function [tags, labels, colors, markers] = methodStyle()
+% The six methods in the order they run: the tags of their CSV columns,
+% their labels, and the colour and marker each keeps in every plot (the
+% first five as in Lap2DTDriver's summary).
+    tags    = {'direct', 'pcg', 'Substructuring', 'multSchwarz', 'addSchwarz', 'ASpcg'};
+    labels  = {'A\b', 'pcg (ichol)', 'Substructuring', 'Multiplicative Schwarz', ...
+               'Additive Schwarz', 'AS-pcg'};
+    colors  = lines(6);
+    markers = {'v', 'o', 's', '^', 'd', 'p'};
+end
+
+function times = splitTime(firstRun, nOut, nRepeats, tFull, iters)
+% A method's run time tFull, over iters iterations, split into its setup and
+% its time per iteration, times = [setup, perIter], with T1, the run time of
+% firstRun (the method stopped after one iteration; the fastest of nRepeats
+% runs): perIter = (tFull - T1)/(iters - 1) and setup = T1 - perIter, both
+% at least 0. A method that needed one iteration can't be split: its setup is
+% tFull and perIter is NaN. The stopped run's warnings (not converged) are
+% kept out of the console and the log.
+    times = [NaN, NaN];
+    warnState = warning('off', 'all');
+    try
+        [~, t1] = timeRuns(firstRun, nOut, nRepeats);
+    catch
+        t1 = NaN;
+    end
+    warning(warnState);
+    if ~isfinite(t1) || ~isfinite(iters)
+        return
+    end
+    if iters > 1
+        perIter = max(0, (tFull - t1)/(iters - 1));
+        times = [max(0, t1 - perIter), perIter];
+    else
+        times = [tFull, NaN];
+    end
+end
+
+function [lambdaMin, lambdaMax, flag] = schwarzSpectrum(A, Jk)
+% The smallest and largest eigenvalues of P = B*A, the operator one sweep of
+% additive Schwarz applies, where B = sum_k R_k'*inv(A(Jk{k},Jk{k}))*R_k is
+% the correction addSchwarz.m computes (same subdomains, same Cholesky
+% factorizations). P is self-adjoint in the A-inner product, so its
+% eigenvalues are real and positive. eigs finds each end of the spectrum with
+% Krylov iterations; each iteration applies P once (a product with A and one
+% solve per subdomain). The transposed factors are formed once here, rather
+% than by L{k}'\ in every application. With one subdomain P = I, so both
+% are 1. flag is 0 when both eigenvalues reached eigs's tolerance.
+    N = size(A, 1);
+    K = numel(Jk);
+    if K == 1
+        lambdaMin = 1;
+        lambdaMax = 1;
+        flag = 0;
+        return
+    end
+    L = cell(1, K);
+    U = cell(1, K);
+    p = cell(1, K);
+    for k = 1:K
+        [L{k}, fail, p{k}] = chol(A(Jk{k}, Jk{k}), 'lower', 'vector');
+        if fail ~= 0
+            error('A(Jk{%d}, Jk{%d}) is not positive definite', k, k);
+        end
+        U{k} = L{k}';
+    end
+    applyP = @(x) applyB(A*x, Jk, L, U, p);
+    oldRng = rng;          % a fixed start vector, so runs are repeatable,
+    rng(0);                % without changing the caller's random numbers
+    v0 = randn(N, 1);
+    rng(oldRng);
+    opts = {'IsFunctionSymmetric', false, 'Tolerance', 1e-8, 'MaxIterations', 500, ...
+            'SubspaceDimension', min(30, N - 1), 'StartVector', v0, 'FailureTreatment', 'keep'};
+    [~, dMax, flagMax] = eigs(applyP, N, 1, 'largestreal', opts{:});
+    [~, dMin, flagMin] = eigs(applyP, N, 1, 'smallestreal', opts{:});
+    lambdaMax = real(dMax);
+    lambdaMin = real(dMin);
+    flag = max(flagMax, flagMin);
+    if ~(isfinite(lambdaMin) && isfinite(lambdaMax) && 0 < lambdaMin && lambdaMin <= lambdaMax)
+        error('eigs returned lambdaMin = %g, lambdaMax = %g', lambdaMin, lambdaMax);
+    end
+end
+
+function y = applyB(r, Jk, L, U, p)
+% y = B*r: the sum over the subdomains of the local solves
+% A(Jk{k},Jk{k}) \ r(Jk{k}), with the Cholesky factors L{k}, U{k} = L{k}'
+% and their permutation vectors p{k}, as in addSchwarz.m
+    y = zeros(size(r));
+    for k = 1:numel(Jk)
+        rk = r(Jk{k});
+        z = U{k} \ (L{k} \ rk(p{k}));
+        dk = zeros(size(rk));
+        dk(p{k}) = z;
+        y(Jk{k}) = y(Jk{k}) + dk;
+    end
+end
+
+function nWorkers = useThreadPool(p)
+% Makes the parallel pool a thread pool of exactly p workers, shutting any
+% other pool down first, and returns its size (0 if none could be started).
+% What parpool and delete print is kept out of the console and the log.
+    nWorkers = 0;
+    try
+        pool = gcp('nocreate');
+        if ~isempty(pool) && ~(isa(pool, 'parallel.ThreadPool') && pool.NumWorkers == p)
+            evalc('delete(pool)');
+            pool = [];
+        end
+        if isempty(pool)
+            evalc('pool = parpool(''Threads'', p);');   % the size argument needs R2022b or later
+        end
+        nWorkers = pool.NumWorkers;
+    catch err
+        fprintf('   Could not start a thread pool of %d workers: %s\n', p, err.message);
+    end
+end
+
+function [relErr, relres, status, absres] = assessSolution(u, uRef, A, b, tol, flag)
+% How good a solution u of A*u = b is:
+%   relErr = ||u - uRef||_2 / ||uRef||_2, the error relative to the direct
+%            solve uRef (NaN without one),
+%   relres = ||b - A*u||_2 / ||b||_2, the true relative residual (absolute
+%            when b = 0),
+%   absres = ||b - A*u||_2, the true absolute residual,
+%   status = 1 converged (relres <= tol, and flag == 0, where flag is
+%            pcg's flag and 0 for the other methods), 0 not converged,
+%            -1 not a finite real vector of the right size (relErr and
+%            relres are then NaN).
+    relErr = NaN;
+    relres = NaN;
+    absres = NaN;
+    status = -1;
+    if ~(isnumeric(u) && isreal(u) && numel(u) == numel(b) && all(isfinite(u(:))))
+        return
+    end
+    u = u(:);
+    bNorm = norm(b, 2);
+    if bNorm == 0
+        bNorm = 1;
+    end
+    absres = norm(b - A*u, 2);
+    relres = absres / bNorm;
+    status = double(relres <= tol && flag == 0);
+    if ~isempty(uRef)
+        relErr = norm(u - uRef, 2) / norm(uRef, 2);
+    end
+end
+
 function results = checkpoint(csvFile, saveCSV, domainCol, res, colNames, t)
 % The first t rows of the results as a table (the text column 'domain',
 % then the numeric columns of res) and, if saveCSV, written to csvFile:
@@ -603,34 +789,6 @@ function results = checkpoint(csvFile, saveCSV, domainCol, res, colNames, t)
         if isfile(tmp)
             delete(tmp);
         end
-    end
-end
-
-function [relErr, relres, status] = assessSolution(u, uRef, A, b, tol, flag)
-% How good a solution u of A*u = b is:
-%   relErr = ||u - uRef||_2 / ||uRef||_2, the error relative to the direct
-%            solve uRef (NaN without one),
-%   relres = ||b - A*u||_2 / ||b||_2, the true relative residual (absolute
-%            when b = 0),
-%   status = 1 converged (relres <= tol, and flag == 0, where flag is
-%            pcg's flag and 0 for the other methods), 0 not converged,
-%            -1 not a finite real vector of the right size (relErr and
-%            relres are then NaN).
-    relErr = NaN;
-    relres = NaN;
-    status = -1;
-    if ~(isnumeric(u) && isreal(u) && numel(u) == numel(b) && all(isfinite(u(:))))
-        return
-    end
-    u = u(:);
-    bNorm = norm(b, 2);
-    if bNorm == 0
-        bNorm = 1;
-    end
-    relres = norm(b - A*u, 2) / bNorm;
-    status = double(relres <= tol && flag == 0);
-    if ~isempty(uRef)
-        relErr = norm(u - uRef, 2) / norm(uRef, 2);
     end
 end
 
@@ -783,3 +941,4 @@ function copyToDrive(src, dst)
         fprintf('   Could not copy the results to %s: %s\n', dst, err.message);
     end
 end
+
