@@ -44,6 +44,9 @@
 % No automatic fallback to fewer workers: a pool mismatch stops the run.
 % Dependencies (same as original driver): Lap2D_kRectangles, Substructuring,
 % multSchwarz, addSchwarz, GaussSource, Parallel Computing Toolbox (R2022b+).
+% Substructuring solves its interface system by PCG without forming S
+% (substructuringCG = true, the default; its iterations go in
+% iters_Substructuring) or forms S and solves it directly (false).
 % Figures are hidden and saved as PNG/FIG. Linux process peak RSS is measured.
 
 clear; clc;
@@ -79,6 +82,9 @@ useOmegaOpt  = true;       % true: additive Schwarz at each case's theoretical o
                            % 2/(lambda_min + lambda_max) from eigs; false: omegaFixed on every case
 omegaFixed   = 0.45;       % used when useOmegaOpt is false (or eigs fails); any omega below 0.5
                            % converges on every layout here (lambda_max = 4)
+substructuringCG = true;   % substructuring: true solves its interface system by PCG without
+                           % forming S (its iterations go in iters_Substructuring); false
+                           % forms S and solves it directly
 nRepeats     = 3;          % timed runs per method; the fastest is kept
 measureSerialBaselines = false; % false: weak metrics only, much faster
 quickTest    = false;      % true: n = 8, p = 1, 4
@@ -88,6 +94,7 @@ memBudgetGB  = 29;         % memory budget, drawn on the memory plot
 maxDenseGB   = 20;         % substructuring is skipped (its columns left empty) when its dense
                            % S and the copy its solve makes would need more than this:
                            % 16*NC^2 bytes, so for NC above about 36,000
+                           % (only when substructuringCG is false, as S is then formed)
 visualize    = false;      % optional per-case field plots; summary plots remain on
 plotFormats  = {'png', 'fig'};   % file types each figure is saved as
 localRoot    = '';         % local folder for each run's results; '' = 'DD results' in the current folder
@@ -210,29 +217,28 @@ domainCol = cell(nCases, 1);        % the CSV's 'domain' column: each case's lay
 % Lap2DTOverlapDriver's CSVs (see csvColumns), after the text column
 % 'domain', so the CSVs can be stacked, then this driver's own
 colNames = [csvColumns(), scalabilityColumns(), residualColumns(), weakScalingColumns(), ...
-            omegaOptColumns()];
+            omegaOptColumns(), substructuringColumns()];
 col = cell2struct(num2cell(1:numel(colNames)), colNames, 2);   % col.time_pcg = that column's index
 res = nan(nCases, numel(colNames));
 
 [methodTags, methodLabels] = methodStyle();   % A\b, pcg, substructuring, mult., add., AS-pcg
 nMethods = numel(methodTags);
-nOut     = [1, 4, 1, 2, 2, 4];     % the outputs each method returns
+nOut     = [1, 4, 2, 2, 2, 4];     % the outputs each method returns
 flagOut  = [0, 2, 0, 0, 0, 2];     % which of them is pcg's flag (0: none)
-itersOut = [0, 4, 0, 2, 2, 4];     % which of them is the iteration count (0: none)
+itersOut = [0, 4, 2*substructuringCG, 2, 2, 4];   % which of them is the iteration count
+                                   % (0: none; substructuring's only when it runs PCG)
 memCols  = cellfun(@(tag) col.(['mem_' tag]), methodTags);
 
 % Console table: one row per case. Each heading is centred over its
 % column, and the rows use the same widths.
 w      = max(cellfun(@numel, layoutNames));      % the width of the layout column
 ctr    = @(s, wd) [blanks(floor((wd - numel(s))/2)), s, blanks(ceil((wd - numel(s))/2))];
-rowFmt = ['%4d %-*s %3d %8d | %8.2f | %5d %8.2f | %8.2f' repmat(' | %5d %8.2f', 1, 3) ...
-          ' | %6.1f | %5s\n'];
+rowFmt = ['%4d %-*s %3d %8d | %8.2f' repmat(' | %5d %8.2f', 1, 5) ' | %6.1f | %5s\n'];
 hdr1 = [blanks(4 + 1 + w + 1 + 3 + 1 + 8) ' | ' ctr('A\b', 8) ' | ' ctr('pcg (ichol)', 14) ...
-        ' | ' ctr('Subst.', 8) ' | ' ctr('Mult. Schwarz', 14) ' | ' ctr('Add. Schwarz', 14) ...
+        ' | ' ctr('Subst.', 14) ' | ' ctr('Mult. Schwarz', 14) ' | ' ctr('Add. Schwarz', 14) ...
         ' | ' ctr('AS-pcg', 14) ' | ' ctr('peak', 6)];
 hdr2 = [ctr('n', 4) ' ' ctr('layout', w) ' ' ctr('k', 3) ' ' ctr('N', 8) ' | ' ctr('time', 8) ...
-        ' | ' ctr('iters', 5) ' ' ctr('time', 8) ' | ' ctr('time', 8) ...
-        repmat([' | ' ctr('iters', 5) ' ' ctr('time', 8)], 1, 3) ' | ' ctr('GB', 6) ' | ' ctr('done', 5)];
+        repmat([' | ' ctr('iters', 5) ' ' ctr('time', 8)], 1, 5) ' | ' ctr('GB', 6) ' | ' ctr('done', 5)];
 fprintf(['\nA\\b on %d threads; compared solvers on the requested p threads. ' ...
          'Times in seconds (setup included), fastest of %d runs.\n' ...
          'Each primary row is followed by optional same-problem serial timings. Started at %s\n\n'], ...
@@ -270,6 +276,7 @@ for n = nList
         % x1, y1, x2, y2 and a (a T-shape's sizes) stay empty
         res(t, [col.n, col.m, col.h, col.study]) = [n, m, h, 6];
         res(t, col.cgTol) = cgTol;
+        res(t, col.cg_Substructuring) = substructuringCG;
         omega = omegaFixed;        % until this case's omega_opt is known (below)
         res(t, [col.k, col.nRows, col.nCols, col.xSub, col.ySub, col.c, col.omega, ...
                 col.workers, col.poolWorkers]) = [k, nRows, nCols, xSub, ySub, c, omega, ...
@@ -352,14 +359,14 @@ for n = nList
             maxNumCompThreads(nThreads);
             runs = {[], ...                                   % A\b: done above
                     @() icholPcg(A, b, cgTol, maxIter), ...
-                    @() Substructuring(A, b, Ik, Gamma, false), ...
+                    @() Substructuring(A, b, Ik, Gamma, substructuringCG, cgTol, maxIter), ...
                     @() multSchwarz(A, b, Jk, cgTol, maxIter, zeros(size(b))), ...
                     @() addSchwarz(A, b, Jk, cgTol, maxIter, zeros(size(b)), omega), ...
                     @() asPcg(A, b, Jk, cgTol, maxIter)};
             for q = 2:nMethods
                 tag = methodTags{q};
                 denseGB = 16*numel(Gamma)^2/2^30;    % substructuring's dense S and its copy
-                if strcmp(tag, 'Substructuring') && denseGB > maxDenseGB
+                if strcmp(tag, 'Substructuring') && ~substructuringCG && denseGB > maxDenseGB
                     % It would not fit, so it is skipped and its columns stay empty
                     missing{q} = 'skipped';
                     notes{end + 1} = sprintf(['Substructuring skipped: its dense S would need ' ...
@@ -410,9 +417,9 @@ for n = nList
         end
 
         fprintf(rowFmt, n, w, name, k, res(t, col.N), ...
-                res(t, [col.time_direct, col.iters_pcg, col.time_pcg, col.time_Substructuring, ...
-                        col.iters_multSchwarz, col.time_multSchwarz, col.iters_addSchwarz, ...
-                        col.time_addSchwarz, col.iters_ASpcg, col.time_ASpcg]), ...
+                res(t, [col.time_direct, col.iters_pcg, col.time_pcg, col.iters_Substructuring, ...
+                        col.time_Substructuring, col.iters_multSchwarz, col.time_multSchwarz, ...
+                        col.iters_addSchwarz, col.time_addSchwarz, col.iters_ASpcg, col.time_ASpcg]), ...
                 max(res(t, memCols)), char(datetime('now', 'Format', 'HH:mm')));
         if ~isempty(notes)
             fprintf('   %s\n', notes{:});
@@ -459,7 +466,7 @@ for n = nList
             configurePool(1, A0, b0, Ik0, Gamma0, Jk0, cgTol, maxIter, omegaFixed);
             serialRuns = {[], ...
                     @() icholPcg(A, b, cgTol, maxIter), ...
-                    @() Substructuring(A, b, Ik, Gamma, false), ...
+                    @() Substructuring(A, b, Ik, Gamma, substructuringCG, cgTol, maxIter), ...
                     @() multSchwarz(A, b, Jk, cgTol, maxIter, zeros(size(b))), ...
                     @() addSchwarz(A, b, Jk, cgTol, maxIter, zeros(size(b)), omega), ...
                     @() asPcg(A, b, Jk, cgTol, maxIter)};
@@ -796,6 +803,16 @@ function y = applyB(r, Jk, L, U, p)
     end
 end
 
+function names = substructuringColumns()
+% Appended after all the other columns, so their positions are preserved:
+%   iters_Substructuring  substructuring's PCG iterations on the interface
+%                         system (NaN when S is formed and solved directly)
+%   cg_Substructuring     1 when that system was solved by PCG without
+%                         forming S, 0 when S was formed and solved directly
+%                         (the driver's substructuringCG setting)
+    names = {'iters_Substructuring', 'cg_Substructuring'};
+end
+
 function [tags, labels, colors, markers] = methodStyle()
 % The six methods in the order they run: the tags of their CSV columns,
 % their labels, and the colour and marker each keeps in every plot (the
@@ -876,7 +893,8 @@ function warmUp(A, b, Ik, Gamma, Jk, tol, maxIter, omega)
 % pool) isn't timed.
     x = A \ b; %#ok<NASGU>
     [~, ~] = icholPcg(A, b, tol, maxIter);
-    Substructuring(A, b, Ik, Gamma, false);
+    Substructuring(A, b, Ik, Gamma, true, tol, maxIter);   % both interface solves:
+    Substructuring(A, b, Ik, Gamma, false);                % PCG, and S formed
     multSchwarz(A, b, Jk, tol, maxIter, zeros(size(b)));
     addSchwarz(A, b, Jk, tol, maxIter, zeros(size(b)), omega);
     [~, ~] = asPcg(A, b, Jk, tol, maxIter);
@@ -1087,9 +1105,10 @@ end
 
 function drawSubdomainSummary(fig, results, memBudgetGB)
 % Redraws the summary against the worker count p (k = 4*p) from the cases
-% done so far, one row of panels per n: the iterations of the four
-% iterative methods and the runtime and peak memory of the five compared
-% solvers. A\b is only a reference solution, not a performance comparator.
+% done so far, one row of panels per n: the iterations of the iterative
+% methods (substructuring's PCG included) and the runtime and peak memory
+% of the five compared solvers. A\b is only a reference solution, not a
+% performance comparator.
     clf(fig);
     done = results(~isnan(results.N), :);
     if height(done) == 0
@@ -1097,7 +1116,10 @@ function drawSubdomainSummary(fig, results, memBudgetGB)
     end
     nValues = unique(done.n)';
     [tags, labels, colors, markers] = methodStyle();
-    iterative = [2, 4, 5, 6];           % pcg, the two Schwarz methods and AS-pcg
+    iterative = [2, 3, 4, 5, 6];        % pcg, substructuring, the two Schwarz methods, AS-pcg
+    if ~any(done.iters_Substructuring > 0)
+        iterative(iterative == 3) = [];  % S formed and solved directly: no iterations
+    end
     compared = 2:numel(tags);
     tl = tiledlayout(fig, numel(nValues), 3, 'TileSpacing', 'compact', 'Padding', 'compact');
     for n = nValues

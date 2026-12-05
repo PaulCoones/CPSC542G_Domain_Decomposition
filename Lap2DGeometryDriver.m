@@ -18,6 +18,9 @@
 % eigs on B*A, outside solver timings; time_eigs records that cost separately.
 % Failed or unreliable eigs estimates fall back to omegaFixed.
 % Setup/per-iteration times are estimates from a separate one-step run.
+% Substructuring solves its interface system by PCG without forming S
+% (substructuringCG = true, the default; its iterations go in
+% iters_Substructuring) or forms S and solves it directly (false).
 % Individual solution plots are made only at the first available worker count;
 % CSV checkpoints and per-worker summary plots retain all worker counts.
 % Requires Lap2DTshape, GaussSource, Substructuring, multSchwarz, addSchwarz,
@@ -58,6 +61,9 @@ cgTol = 1e-8;      % relative residual tolerance
 maxIter = 3000;    % common iteration budget
 useOmegaOpt = true; % use estimated spectral optimum for each geometry and n
 omegaFixed = 0.45; % fallback, or used when useOmegaOpt is false
+substructuringCG = true; % substructuring: true solves its interface system by PCG
+                         % without forming S (iterations in iters_Substructuring);
+                         % false forms S and solves it directly
 splitSetup = true; % estimate setup and per-iteration times with a one-step run
 nRepeats = 2;     % fastest timed repetition and its matching solution
 useParallel = true;
@@ -66,7 +72,8 @@ quickTest = false; % n = 8, 16; workers <= 4
 
 saveCSV = true;       % write the results table to runName.csv after every method
 makePlots = true;     % per-n summary: run time, error, residual, iterations and peak memory
-maxDenseGB = 20;    % maximum estimated dense Schur complement and solve copy (GiB)
+maxDenseGB = 20;    % maximum estimated dense Schur complement and solve copy (GiB),
+                    % checked only when substructuringCG is false (S formed)
 memBudgetGB = 29;     % memory budget, drawn on the memory panel
 visualize = true;     % plot each method's solution with visualizeMySolution
 plotFormats = {'png','fig'};   % file types each figure is saved as
@@ -167,7 +174,8 @@ nTotal = nCases*numel(workerList);
 domainCol = cell(nTotal,1);
 methodTags = {'pcg','Substructuring','multSchwarz','addSchwarz','ASpcg'};
 methodLabels = {'pcg (ichol)','Substructuring','Multiplicative Schwarz','Additive Schwarz','AS-pcg'};
-colNames = [csvColumns(),scalabilityColumns(),residualColumns(),fixedProblemColumns()];
+colNames = [csvColumns(),scalabilityColumns(),residualColumns(),fixedProblemColumns(), ...
+            substructuringColumns()];
 col = cell2struct(num2cell(1:numel(colNames)),colNames,2);
 res = nan(nTotal,numel(colNames));
 results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,0);
@@ -280,7 +288,7 @@ for caseID = 1:nCases
         if usePool || ~ismember(p,warmed)
             for j = 1:numel(methodTags)
                 try
-                    solveMethod(methodTags{j},warm{:},cgTol,maxIter,omegaFixed,opts);
+                    solveMethod(methodTags{j},warm{:},cgTol,maxIter,omegaFixed,opts,substructuringCG);
                 catch err
                     fprintf('Warm-up for %s failed: %s\n',methodLabels{j},err.message);
                 end
@@ -294,6 +302,7 @@ for caseID = 1:nCases
         % nRows, nCols, xSub and ySub are inapplicable to unequal T subdomains.
         res(t,[col.k,col.c,col.omega,col.workers,col.poolWorkers,col.cgTol,col.bNorm]) = [2,c,omega,p,poolSize,cgTol,bNorm];
         res(t,[col.lambdaMin,col.lambdaMax,col.omegaOpt,col.time_eigs]) = spec;
+        res(t,col.cg_Substructuring) = substructuringCG;
         resetMem();
         try
             [out,tDirect] = timeRuns(@() A\b,1,nRepeats);
@@ -308,7 +317,7 @@ for caseID = 1:nCases
         for j = 1:numel(methodTags)
             tag = methodTags{j};
             fprintf('Running %s: %s, n=%d, workers=%d\n',methodLabels{j},name,n,p);
-            if strcmp(tag,'Substructuring') && 16*numel(Gamma)^2/2^30 > maxDenseGB
+            if strcmp(tag,'Substructuring') && ~substructuringCG && 16*numel(Gamma)^2/2^30 > maxDenseGB
                 fprintf('Substructuring skipped: dense Schur storage exceeds %g GiB.\n',maxDenseGB);
                 continue
             end
@@ -316,7 +325,8 @@ for caseID = 1:nCases
             maxNumCompThreads(p);
             resetMem();
             try
-                [out,tRun] = timeRuns(@() solveMethod(tag,A,b,Ik,Gamma,Jk,cgTol,maxIter,omega,opts),3,nRepeats);
+                [out,tRun] = timeRuns(@() solveMethod(tag,A,b,Ik,Gamma,Jk,cgTol,maxIter,omega,opts, ...
+                                                      substructuringCG),3,nRepeats);
                 [u,iter,flag] = out{:}; clear out
                 [relErr,relres,status,absres] = assessSolution(u,uRef,A,b,cgTol,flag);
                 res(t,[col.(['err_' tag]),col.(['time_' tag]),col.(['relres_' tag]),col.(['status_' tag]),col.(['absres_' tag])]) = [relErr,tRun,relres,status,absres];
@@ -334,7 +344,7 @@ for caseID = 1:nCases
             results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,t);
             if splitSetup && isfield(col,['setup_' tag]) && isfinite(res(t,col.(['time_' tag])))
                 res(t,[col.(['setup_' tag]),col.(['periter_' tag])]) = splitTime( ...
-                    @() solveMethod(tag,A,b,Ik,Gamma,Jk,cgTol,1,omega,opts),3,nRepeats, ...
+                    @() solveMethod(tag,A,b,Ik,Gamma,Jk,cgTol,1,omega,opts,substructuringCG),3,nRepeats, ...
                     res(t,col.(['time_' tag])),res(t,col.(['iters_' tag])));
             end
             results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,t);
@@ -395,7 +405,9 @@ function saveSummary(results,geoms,n,p,tags,labels,memBudgetGB,folder,formats)
         ax = subplot(2,3,q,'Parent',fig);
         hold(ax,'on');
         methods = 1:numel(tags);
-        if q == 4, methods = [1,3,4,5]; end      % substructuring doesn't iterate
+        if q == 4 && ~any(rows.iters_Substructuring > 0)
+            methods = [1,3,4,5];                 % S formed and solved directly: no iterations
+        end
         hh = gobjects(numel(methods),1);
         for k = 1:numel(methods)
             j = methods(k);
@@ -505,16 +517,20 @@ function [out,tBest] = timeRuns(fun,nOut,nRepeats)
     end
 end
 
-function [u,iter,flag] = solveMethod(tag,A,b,Ik,Gamma,Jk,tol,maxIter,omega,opts)
-% Runs one method, setup included. iter is NaN for substructuring; flag is
-% pcg's flag, and 0 for the other methods.
+function [u,iter,flag] = solveMethod(tag,A,b,Ik,Gamma,Jk,tol,maxIter,omega,opts,subCG)
+% Runs one method, setup included. For substructuring, subCG chooses PCG on
+% its interface system (iter = its iterations) or S formed and solved
+% directly (iter = NaN). flag is pcg's flag, and 0 for the other methods.
     iter = NaN;
     flag = 0;
     switch tag
         case 'pcg'
             [u,iter,flag] = solveICCG(A,b,tol,maxIter,opts);
         case 'Substructuring'
-            u = Substructuring(A,b,Ik,Gamma,false);
+            [u,subIter] = Substructuring(A,b,Ik,Gamma,subCG,tol,maxIter);
+            if subCG
+                iter = subIter;
+            end
         case 'multSchwarz'
             [u,iter] = multSchwarz(A,b,Jk,tol,maxIter,zeros(size(b)));
         case 'addSchwarz'
@@ -615,6 +631,16 @@ function names = fixedProblemColumns()
     iterTags = {'pcg', 'multSchwarz', 'addSchwarz', 'ASpcg'};
     names = [{'lambdaMin', 'lambdaMax', 'omegaOpt', 'time_eigs'}, ...
              strcat('setup_', iterTags), strcat('periter_', iterTags)];
+end
+
+function names = substructuringColumns()
+% Appended after all the other columns, so their positions are preserved:
+%   iters_Substructuring  substructuring's PCG iterations on the interface
+%                         system (NaN when S is formed and solved directly)
+%   cg_Substructuring     1 when that system was solved by PCG without
+%                         forming S, 0 when S was formed and solved directly
+%                         (the driver's substructuringCG setting)
+    names = {'iters_Substructuring', 'cg_Substructuring'};
 end
 
 function [tags, labels, colors, markers] = methodStyle()
@@ -941,4 +967,3 @@ function copyToDrive(src, dst)
         fprintf('   Could not copy the results to %s: %s\n', dst, err.message);
     end
 end
-

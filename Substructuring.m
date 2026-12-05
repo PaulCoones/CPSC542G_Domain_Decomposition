@@ -8,7 +8,7 @@
 %       S*uG = gS,  where  S  = C - sum_k Ek'*inv(Bk)*Ek
 %                          gS = g - sum_k Ek'*inv(Bk)*fk
 %   with C = A(Gamma,Gamma), Ek = A(Ik{k},Gamma), g = b(Gamma) and
-%   fk = b(Ik{k}), is then solved directly. Finally, each subdomain's
+%   fk = b(Ik{k}), is then solved (see enableCG). Finally, each subdomain's
 %   unknowns are recovered in parallel by back-substitution,
 %       uk = inv(Bk)*(fk - Ek*uG),
 %   using the Cholesky factors (inv(Bk) is never formed). If enableCG is 
@@ -32,8 +32,9 @@
 %           A parallel pool is optional: without one, the parfor loops
 %           run serially
 %           enableCG is a logical scalar (default true)
-%           tol is a positive real tolerance on the relative residual of
-%           the interface system (default 1e-8)
+%           tol is a positive real tolerance on the relative residual
+%           ||b - A*u|| / ||b|| of the whole system (default 1e-8); pcg's
+%           tolerance on the interface system is rescaled to match it
 %           maxit is a positive integer, the maximum number of CG
 %           iterations (default 1000)
 % -----------------------------------
@@ -93,7 +94,12 @@ end
         Lk{k} = L;
     end
 
-    if (enableCG)
+    if enableCG && norm(gS) <= tol * norm(b)
+        % uG = 0 already meets the tolerance (with one subdomain there are no
+        % interface unknowns at all), so pcg has nothing to do
+        uG = zeros(size(gS));
+        iters = 0;
+    elseif (enableCG)
         [CL, flag, perm] = chol(C, 'lower', 'vector');
 
         Sfun = @(p) applyS(p, C, Ek, Lk);   % S is never formed

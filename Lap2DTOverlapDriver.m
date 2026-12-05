@@ -13,9 +13,10 @@
 % with the grid fixed at n = 1024. The T-shape, source, Dirichlet value,
 % tolerance, iteration limit and relaxation parameter are those of
 % Lap2DTDriver. pcg (with an incomplete Cholesky preconditioner) and
-% substructuring (S formed explicitly) don't use the overlap, so they and
-% the reference A\b run once, on the first case, and their results are
-% copied into every row.
+% substructuring (by default its interface system solved by PCG, S never
+% formed; substructuringCG = false forms S and solves it directly) don't
+% use the overlap, so they and the reference A\b run once, on the first
+% case, and their results are copied into every row.
 % The cases run from the largest m to the smallest: the Schwarz methods
 % need the most iterations at small m, so the slowest cases come last, as
 % the largest n do in the other drivers, and an interrupted run keeps the
@@ -71,10 +72,11 @@
 % The console and the log also show the overlap width 2(m + 1)h, the
 % distance between the two artificial boundaries, and the subdomain sizes.
 % The summary plots, against m:
-%   summary_overlap      the iterations of pcg, both Schwarz methods and
+%   summary_overlap      the iterations of pcg, substructuring's PCG (when
+%                        substructuringCG is true), both Schwarz methods and
 %                        AS-pcg, and the run time, error against A\b and
-%                        peak memory of those and substructuring (pcg's and
-%                        substructuring's are flat lines: they ran once)
+%                        peak memory of those (pcg's and substructuring's
+%                        are flat lines: they ran once)
 %   summary_residuals    their true relative residual, with cgTol, and true
 %                        absolute residual, with its equivalent cgTol*||b||
 % A\b, the reference, is left out of both. As in
@@ -85,7 +87,8 @@
 % Requires on the MATLAB path:
 %   Lap2DTshape.m          [A, b, I1, I2, Gamma, J1, J2] = ...
 %                              Lap2DTshape(x1, y1, x2, y2, a, n, sourceFcn, c, m)
-%   Substructuring.m       u = Substructuring(A, b, Ik, Gamma, enableCG)
+%   Substructuring.m       [u, iters] = Substructuring(A, b, Ik, Gamma, enableCG, ...
+%                                                  tol, maxit)
 %   multSchwarz.m          [u, iters] = multSchwarz(A, b, Jk, tol, maxSweeps, uInit)
 %   addSchwarz.m           [u, iters] = addSchwarz(A, b, Jk, tol, maxSweeps, uInit, omega)
 %   addSchwarzPCG.m        [x, flag, relres, iter] = addSchwarzPCG(A, b, Jk, tol, maxIters)
@@ -121,6 +124,9 @@ maxIter      = 3000;       % iteration limit for pcg and both Schwarz methods: a
                            % above what any of them needs (additive Schwarz with m = 2
                            % needs about 4,500 at n = 1024)
 omega        = 0.5;        % relaxation parameter for additive Schwarz
+substructuringCG = true;   % substructuring: true solves its interface system by PCG without
+                           % forming S (its iterations go in iters_Substructuring); false
+                           % forms S and solves it directly
 nRepeats     = 1;          % timed runs per method; the fastest is kept
 useParallel  = true;       % run the parfor loops on a thread pool (Parallel Computing Toolbox)
 nThreads     = 2;          % thread workers in that pool (one per subdomain), and the
@@ -225,7 +231,7 @@ fprintf(['Thread workers: %d (0 means no pool). Computational threads: %d for bu
 [A0, b0, I10, I20, Gamma0, J10, J20] = Lap2DTshape(4, 2, 2, 2, 1, 2, sourceFcn, c, 1);
 x0 = A0 \ b0; %#ok<NASGU>
 [~, ~] = icholPcg(A0, b0, cgTol, maxIter);
-Substructuring(A0, b0, {I10, I20}, Gamma0, false);
+Substructuring(A0, b0, {I10, I20}, Gamma0, substructuringCG, cgTol, maxIter);
 multSchwarz(A0, b0, {J10, J20}, cgTol, maxIter, zeros(size(b0)));
 addSchwarz(A0, b0, {J10, J20}, cgTol, maxIter, zeros(size(b0)), omega);
 [~, ~] = addSchwarzPCG(A0, b0, {J10, J20}, cgTol, maxIter);
@@ -251,7 +257,7 @@ domainCol = repmat({domainName}, nCases, 1);   % the CSV's 'domain' column
 % CSVs: Lap2DGeometryDriver's (see csvColumns), after the text column
 % 'domain', then scalabilityColumns and residualColumns, so the CSVs can be
 % stacked
-colNames = [csvColumns(), scalabilityColumns(), residualColumns()];
+colNames = [csvColumns(), scalabilityColumns(), residualColumns(), substructuringColumns()];
 col = cell2struct(num2cell(1:numel(colNames)), colNames, 2);   % col.time_pcg = that column's index
 res = nan(nCases, numel(colNames));
 memCols = [col.mem_build, col.mem_direct, col.mem_pcg, col.mem_Substructuring, ...
@@ -262,7 +268,8 @@ baseCols = [col.time_direct, col.mem_direct, col.relres_direct, col.absres_direc
             col.err_pcg, col.time_pcg, col.iters_pcg, col.mem_pcg, ...
             col.relres_pcg, col.status_pcg, col.flag_pcg, col.absres_pcg, ...
             col.err_Substructuring, col.time_Substructuring, col.mem_Substructuring, ...
-            col.relres_Substructuring, col.status_Substructuring, col.absres_Substructuring];
+            col.relres_Substructuring, col.status_Substructuring, col.absres_Substructuring, ...
+            col.iters_Substructuring];
 
 methodTags   = {'Substructuring', 'multSchwarz', 'addSchwarz', 'ASpcg'};   % as in colNames
 methodLabels = {'Substructuring', 'Multiplicative Schwarz', 'Additive Schwarz', 'AS-pcg'};
@@ -313,8 +320,9 @@ for t = 1:nCases
     % subdomains (nRows, nCols, xSub and ySub describe its rectangular
     % layouts, so they stay empty here), c, omega, the threads and the
     % tolerance
-    res(t, [col.k, col.c, col.omega, col.workers, col.poolWorkers, col.cgTol]) = ...
-        [2, c, omega, nThreads, nWorkers, cgTol];
+    res(t, [col.k, col.c, col.omega, col.workers, col.poolWorkers, col.cgTol, ...
+            col.cg_Substructuring]) = [2, c, omega, nThreads, nWorkers, cgTol, ...
+                                       substructuringCG];
 
     % Build the system and this m's overlapping subdomains
     resetMem();
@@ -384,14 +392,19 @@ for t = 1:nCases
             clear out
             res(t, col.mem_pcg) = memPeak();
 
-            % Substructuring with S formed explicitly
+            % Substructuring: PCG on the interface system (S never formed), or S
+            % formed and solved directly when substructuringCG is false
             resetMem();
             try
-                [out, tRun] = timeRuns(@() Substructuring(A, b, {I1, I2}, Gamma, false), 1, nRepeats);
+                [out, tRun] = timeRuns(@() Substructuring(A, b, {I1, I2}, Gamma, ...
+                                           substructuringCG, cgTol, maxIter), 2, nRepeats);
                 [relErr, relRes, status, absRes] = assessSolution(out{1}, uRef, A, b, cgTol, 0);
                 res(t, [col.err_Substructuring, col.time_Substructuring, ...
                         col.relres_Substructuring, col.status_Substructuring, ...
                         col.absres_Substructuring]) = [relErr, tRun, relRes, status, absRes];
+                if substructuringCG
+                    res(t, col.iters_Substructuring) = out{2};   % its PCG iterations
+                end
                 if status ~= 1
                     notes{end + 1} = sprintf(['Substructuring did not pass the convergence ' ...
                                               'checks: relative residual %.1e'], relRes);
@@ -409,12 +422,16 @@ for t = 1:nCases
 
             baseline = res(t, baseCols);
             haveBaseline = true;
+            subSolve = 'S formed and solved directly';
+            if substructuringCG
+                subSolve = sprintf('%d PCG iterations', res(t, col.iters_Substructuring));
+            end
             fprintf(['Computed once, as A\\b, pcg and substructuring don''t use the overlap ' ...
                      '(N = %d, NC = %d):\n   A\\b %.2f s; pcg: err %.1e, %.2f s, %d ' ...
-                     'iterations; substructuring: err %.1e, %.2f s\n'], ...
+                     'iterations; substructuring: err %.1e, %.2f s, %s\n'], ...
                     size(A, 1), numel(Gamma), ...
                     res(t, [col.time_direct, col.err_pcg, col.time_pcg, col.iters_pcg, ...
-                            col.err_Substructuring, col.time_Substructuring]));
+                            col.err_Substructuring, col.time_Substructuring]), subSolve);
             if ~isempty(notes)
                 fprintf('   %s\n', notes{:});
                 notes = {};
@@ -605,9 +622,10 @@ end
 
 function drawOverlapSummary(fig, results, memBudgetGB)
 % Redraws the summary into fig from the cases done so far, against the
-% overlap m: the iterations of pcg, both Schwarz methods and AS-pcg, and the
-% run time, error relative to A\b and peak memory of pcg, substructuring,
-% both Schwarz methods and AS-pcg. pcg and substructuring don't use the
+% overlap m: the iterations of pcg, substructuring (when it runs PCG), both
+% Schwarz methods and AS-pcg, and the run time, error relative to A\b and
+% peak memory of pcg, substructuring, both Schwarz methods and AS-pcg. pcg
+% and substructuring don't use the
 % overlap (they ran once), so theirs are flat lines. As in
 % Lap2DFixedWorkersScalingSubdomains, A\b, the reference, is left out, and a
 % run that didn't converge or failed is a red cross (see methodLines).
@@ -619,8 +637,11 @@ function drawOverlapSummary(fig, results, memBudgetGB)
     x = rows.m;
     n = rows.n(1);
     [tags, labels, colors, markers] = methodStyle();
-    iterative = [2, 4, 5, 6];           % pcg, the two Schwarz methods and AS-pcg
-    compared = 2:numel(tags);           % those and substructuring
+    iterative = [2, 3, 4, 5, 6];        % pcg, substructuring, the two Schwarz methods, AS-pcg
+    if ~any(rows.iters_Substructuring > 0)
+        iterative(iterative == 3) = [];  % S formed and solved directly: no iterations
+    end
+    compared = 2:numel(tags);           % pcg, substructuring, both Schwarz methods, AS-pcg
     tl = tiledlayout(fig, 2, 2, 'TileSpacing', 'compact', 'Padding', 'compact');
 
     % Iterations
@@ -727,6 +748,16 @@ function names = residualColumns()
 % Appended columns; all existing CSV column positions are preserved.
     tags = methodStyle();
     names = [{'cgTol', 'bNorm'}, strcat('absres_', tags)];
+end
+
+function names = substructuringColumns()
+% Appended after all the other columns, so their positions are preserved:
+%   iters_Substructuring  substructuring's PCG iterations on the interface
+%                         system (NaN when S is formed and solved directly)
+%   cg_Substructuring     1 when that system was solved by PCG without
+%                         forming S, 0 when S was formed and solved directly
+%                         (the driver's substructuringCG setting)
+    names = {'iters_Substructuring', 'cg_Substructuring'};
 end
 
 function [tags, labels, colors, markers] = methodStyle()
