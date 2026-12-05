@@ -194,7 +194,7 @@ layouts     = [1 1
 nList      = [8 16 32 64 128];    % the grids (h = 1/n): every layout at the first n, then the next;
                                   % adding 128 (N = 2,356,225) adds roughly 3 to 5 hours
 overlap    = 0.25;                % m = overlap*n grid layers in every layout, as Lap2DTDriver's study 1
-workerList = [1 2 4 8 16 24];     % worker counts (physical cores), each run on every case;
+workerList = [1 2 4 5 8 16 24 48];     % worker counts (physical cores), each run on every case;
                                   % the speed-ups are relative to the first
 
 peak  = 1;                 % the Gaussian source, at the centre of the domain
@@ -212,7 +212,7 @@ substructuringCG = true;   % substructuring: true solves its interface system by
                            % forms S and solves it directly
 splitSetup   = true;       % also time each iterative method stopped after one iteration, to
                            % split its run time into setup and iterations
-nRepeats     = 2;          % timed runs per method; the fastest is kept
+nRepeats     = 5;          % timed runs per method; the fastest is kept
 useParallel  = true;       % run the parfor loops on thread pools (Parallel Computing Toolbox)
 quickTest    = false;      % true: a quick check at n = 8 and 16, on up to 4 workers
 saveCSV      = true;       % write the results table to runName.csv after every row

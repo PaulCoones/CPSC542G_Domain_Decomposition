@@ -154,7 +154,7 @@ omega        = 0.45;       % relaxation parameter for additive Schwarz (below 0.
 substructuringCG = true;   % substructuring: true solves its interface system by PCG without
                            % forming S (its iterations go in iters_Substructuring); false
                            % forms S and solves it directly
-nRepeats     = 1;          % timed runs per method; the fastest is kept
+nRepeats     = 2;          % timed runs per method; the fastest is kept
 useParallel  = true;       % run the parfor loops on a thread pool (Parallel Computing Toolbox)
 nThreads     = 2;          % thread workers in that pool, and the computational threads of
                            % pcg, substructuring, both Schwarz methods and AS-pcg;

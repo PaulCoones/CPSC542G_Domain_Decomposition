@@ -102,7 +102,7 @@
 clear; clc;
 
 %% Settings
-runName      = 'MASSIVE_mesh_refinement_test_homogeneousc=0';   % names this run's folder and files,
+runName      = 'final_mesh';   % names this run's folder and files,
                                     % e.g. 'Nov_27_Overnight_Final_Mesh_Test'
 addTimestamp = true;       % add the date and time to the folder name, so no run overwrites
                            % another; false: a folder of the same name is reused, its CSV
@@ -157,12 +157,12 @@ omega        = 0.5;        % relaxation parameter for additive Schwarz
 substructuringCG = true;   % substructuring: true solves its interface system by PCG without
                            % forming S (its iterations go in iters_Substructuring); false
                            % forms S and solves it directly
-nRepeats     = 1;          % timed runs per method; the fastest is kept
+nRepeats     = 4;          % timed runs per method; the fastest is kept
 useParallel  = true;       % run the parfor loops on a thread pool (Parallel Computing Toolbox)
 nThreads     = 2;          % thread workers in that pool (one per subdomain), and the
                            % computational threads of pcg, substructuring and both
                            % Schwarz methods; A\b gets all of them
-quickTest    = true;      % true: run only the first case of each study
+quickTest    = false;      % true: run only the first case of each study
 saveCSV      = true;       % write the results table to runName.csv after every case
 makePlots    = true;       % plot run time, error and peak memory against n for each study
 memBudgetGB  = 29;         % memory budget, drawn on the memory plot

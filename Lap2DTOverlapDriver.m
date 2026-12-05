@@ -98,14 +98,14 @@
 clear; clc;
 
 %% Settings
-runName      = 'MASSIVE_overlap_study_overnight';     % names this run's folder and files,
+runName      = 'final_overlap';     % names this run's folder and files,
                                     % e.g. 'Nov_29_Overnight_Overlap_Test'
 addTimestamp = true;       % add the date and time (to the minute) to the folder name, so no
                            % run overwrites another; false: a folder of the same name is
                            % reused, its CSV and plots are overwritten and its logs are added to
 
 n     = 1024;              % the grid is fixed: h = 1/n
-mList = [2 4 8 16 32 64 128 256 341 512 683 768];   % the overlaps tested, in grid layers
+mList = [2 4 8 16 32 64 128 256 341 512 683 768 922];   % the overlaps tested, in grid layers
 
 % The T-shape, source and Dirichlet value of Lap2DTDriver
 domainName = 'T-shape';    % this geometry's name in the CSV's domain column
@@ -127,7 +127,7 @@ omega        = 0.5;        % relaxation parameter for additive Schwarz
 substructuringCG = true;   % substructuring: true solves its interface system by PCG without
                            % forming S (its iterations go in iters_Substructuring); false
                            % forms S and solves it directly
-nRepeats     = 1;          % timed runs per method; the fastest is kept
+nRepeats     = 3;          % timed runs per method; the fastest is kept
 useParallel  = true;       % run the parfor loops on a thread pool (Parallel Computing Toolbox)
 nThreads     = 2;          % thread workers in that pool (one per subdomain), and the
                            % computational threads of pcg, substructuring and both
