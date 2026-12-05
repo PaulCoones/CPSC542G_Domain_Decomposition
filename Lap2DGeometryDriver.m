@@ -74,7 +74,7 @@ localRoot = '';       % local folder for each run's results; '' = 'DD results' i
 resultsRoot = '';     % MATLAB Drive folder they are copied to; '' = 'DD results' in your MATLAB Drive
 
 opts.type = 'ict';    % pcg's incomplete Cholesky preconditioner, as in Lab2DTDriver
-opts.droptol = 1e-3;
+opts.droptol = 1e-2;
 validateattributes(nRepeats,{'numeric'},{'scalar','integer','positive'});
 validateattributes(omegaFixed,{'numeric'},{'scalar','real','finite','positive'});
 validateattributes(workerList,{'numeric'},{'vector','integer','positive','finite'});
