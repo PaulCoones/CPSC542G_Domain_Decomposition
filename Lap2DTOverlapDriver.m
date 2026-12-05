@@ -610,7 +610,7 @@ end
 function [x, flag, relres, iter] = icholPcg(A, b, tol, maxit)
 % pcg with an incomplete Cholesky preconditioner, built here so that its
 % cost is part of pcg's run time, from a zero initial guess.
-    L = ichol(A, struct('type', 'ict', 'droptol', 5.5e-3));
+    L = ichol(A, struct('type', 'ict', 'droptol', 1e-2));
     [x, flag, relres, iter] = pcg(A, b, tol, maxit, L, L', zeros(size(b)));
 end
 
