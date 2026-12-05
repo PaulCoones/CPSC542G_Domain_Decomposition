@@ -65,11 +65,6 @@ end
     K = numel(Ik);
 
     Bk = cell(1, K);  Ek = cell(1, K);  fk = cell(1, K);
-    for k = 1:K
-        Bk{k} = A(Ik{k}, Ik{k});
-        Ek{k} = A(Ik{k}, Gamma);
-        fk{k} = b(Ik{k});
-    end
 
     Lk = cell(1, K);
     %Ekp = cell(1, K);
@@ -78,22 +73,41 @@ end
     gS = g;
 
     parfor k=1:K
-        [L, flag, perm] = chol(Bk{k}, 'lower', 'vector'); % LkLk' = Bk
+        B_local = A(Ik{k}, Ik{k});
+        E_local = A(Ik{k}, Gamma);
+        f_local = b(Ik{k});
 
-        Ek{k} = Ek{k}(perm, :);
+        [L, flag, perm] = chol(B_local, 'lower', 'vector'); % LkLk' = Bk
+
+        E_local = E_local(perm, :);
+        f_local = L \ f_local(perm);
+
         Ik{k} = Ik{k}(perm);
-        f = L \ fk{k}(perm);
+        %f = L \ fk{k}(perm);
 
-        gS = gS - Ek{k}'*(L' \ f); 
+        gS = gS - E_local'*(L' \ f_local); 
 
         %Ekp{k} = E;
-        fkp{k} = f;
+        Ek{k} = E_local;
+        fkp{k} = f_local;
         Lk{k} = L;
     end
 
     if (enableCG)
+        [CL, flag, perm] = chol(C, 'lower', 'vector');
+
         Sfun = @(p) applyS(p, C, Ek, Lk);   % S is never formed
-        [uG, iters] = conjGrad(Sfun, gS, tol, maxit);
+        Mfun = @(r) applyCInverse(CL, perm, r);
+
+        % perform "change of units" on tol so it's consistent with other
+        % methods.
+        tolG = tol * norm(b) / norm(gS);
+
+        [uG, flag, relres, iters] = pcg(Sfun, gS, tolG, maxit, Mfun);
+
+        if flag ~= 0
+            warning('Substructuring:noConvergence', 'pcg flag %d after %d iterations (relres %.1e).', flag, iters, relres);
+        end
     else
         S = C;
         parfor k = 1:K
@@ -121,11 +135,16 @@ end
 function Sp = applyS(p, C, Ek, Lk)
     % S*p = C*p - sum_k Ek'*inv(Bk)*Ek*p, with inv(Bk) as two triangular solves
     Sp = C * p;
-    for k = 1:numel(Lk)
+    parfor k = 1:numel(Lk)
         L = Lk{k};
         % Sp = C*p - sum_k (E_k'*B_k^{-1}E_k*p)
         Sp = Sp - Ek{k}' * (L' \ (L \ (Ek{k} * p)));
     end
+end
+
+function z = applyCInverse(CL, perm, r)
+    z = zeros(size(r));
+    z(perm) = CL' \ (CL \ r(perm)); 
 end
 
 function [x, it] = conjGrad(Sfun, g, tol, maxit)
