@@ -17,7 +17,7 @@ oldMesh=readtable(meshOldFile,'TextType','string');
 oldRect=readtable(rectOldFile,'TextType','string');
 newMesh=readtable(meshICFile,'TextType','string');
 newRect=readtable(rectICFile,'TextType','string');
-validateIC(newMesh); validateIC(newRect);
+validateIC(newMesh,meshICFile); validateIC(newRect,rectICFile);
 % Match all identifying fields, including the original overlap metadata.
 keys={'n','k','N','NC','m','study','workers','c','cgTol'};
 mesh=replaceIC(oldMesh,newMesh,keys);
@@ -43,9 +43,22 @@ comparisonPlot(d,'workers','time','Computational threads / workers p','Solver ti
 fprintf('Comparison plots saved to %s\n',outDir);
 end
 
-function validateIC(t)
-assert(all(t.droptol==7e-5) && all(strcmpi(t.ordering,'Cartesian')), ...
-    'The replacement data must use Cartesian ICT with droptol=7e-5.');
+function validateIC(t,path)
+if all(ismember({'droptol','ordering'},t.Properties.VariableNames))
+    assert(all(t.droptol==7e-5) && all(strcmpi(t.ordering,'Cartesian')), ...
+        'Expected Cartesian ICT with droptol=7e-5.');
+else
+    % The primary CSV exactly matches the old schema. Provenance lives in
+    % the companion summary_details.csv, kept in the same run folder.
+    sidecar=fullfile(fileparts(path),'summary_details.csv');
+    assert(isfile(sidecar),'Keep summary_details.csv beside the new benchmark CSV.');
+    d=readtable(sidecar,'TextType','string');
+    assert(all(d.droptol==7e-5) && all(strcmpi(d.ordering,'Cartesian')), ...
+        'Expected Cartesian ICT with droptol=7e-5.');
+    keys={'n','k','N','NC','m','study','workers','c','cgTol'};
+    assert(height(d)==height(t) && all(ismember(t{:,keys},d{:,keys},'rows')), ...
+        'Summary details do not match this CSV.');
+end
 end
 
 function d=replaceIC(old,new,keys)

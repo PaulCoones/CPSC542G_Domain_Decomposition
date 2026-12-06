@@ -20,6 +20,12 @@ cfg = struct('geometry','Rectangle','runName','find_optimal_num_subdomains_ICHOL
     'W',12,'H',12,'drop',7e-5,'cgTol',1e-8,'maxIter',3000, ...
     'c',0,'peak',1,'width',1,'nRepeats',nRepeats,'makePlots',true, ...
     'nPlot',nPlot,'plotK',qPlot^2,'baseWorkers',baseWorkers);
+% Start a matching thread pool when available (outside all timings).
+% Set false to reproduce the earlier IC-only, no-pool protocol.
+cfg.useParallel = true;
+% A direct reference is required for err_pcg and direct-solve statistics.
+% Set false only if you accept NaN direct/error columns.
+cfg.computeReference = true;
 if quickTest
     nList = 8; qList = [2 6]; workerList = [1 2];
     nPlot = 8; qSubdomainPlot = [2 6]; cfg.nPlot = nPlot;
