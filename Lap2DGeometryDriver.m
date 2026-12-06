@@ -14,10 +14,14 @@
 % study=1 retains the fixed physical overlap convention used by the old driver.
 % A direct reference is computed once per case on all cores; A\b is also timed
 % at each p for CSV consistency but excluded from solver comparison plots.
-% Optimal additive Schwarz omega is estimated once per case via matrix-free
-% eigs on B*A, outside solver timings; time_eigs records that cost separately.
-% Failed or unreliable eigs estimates fall back to omegaFixed.
+% By default, additive Schwarz uses the previously computed omegaByGeom
+% values for n = 1024 and m = 0.25*n, without recomputing the spectrum.
+% If useOmegaOpt is true, eigs estimates omega once per case outside solver
+% timings. Failed or unreliable estimates fall back to omegaByGeom.
 % Setup/per-iteration times are estimates from a separate one-step run.
+% IC-PCG uses Cartesian ordering and ICT droptol = 7e-5. Reordering is
+% timed separately in the log, outside the solver timings; all other
+% methods retain the original block-arrowhead ordering.
 % Substructuring solves its interface system by PCG without forming S
 % (substructuringCG = true, the default; its iterations go in
 % iters_Substructuring) or forms S and solves it directly (false).
@@ -50,7 +54,7 @@ geoms = {
 };
 
 % Every geometry is run at each n, then each worker count.
-nList = [16 32 64 128 256 512 768 1024 1152];
+nList = [64 128 256 512 768 1024];
 overlap = 0.25;    % m = overlap*n grid layers, as in study 1 of Lab2DTDriver
 peak = 1;
 width = 1;
@@ -59,8 +63,19 @@ c = 0;             % Dirichlet value on the outer boundary
 
 cgTol = 1e-8;      % relative residual tolerance
 maxIter = 3000;    % common iteration budget
-useOmegaOpt = true; % use estimated spectral optimum for each geometry and n
-omegaFixed = 0.45; % fallback, or used when useOmegaOpt is false
+useOmegaOpt = false; % false: reuse omegaByGeom; true: estimate the spectrum for each case
+% Previously computed spectral optima for n = 1024, m = 256.
+% The entries follow the row order of geoms above.
+omegaByGeom = [ % Previously computed for n = 1024, hardly changes with smaller n
+    0.790656387363933  % L-shape
+    0.795290070048415  % Asymmetric T
+    0.795832102800134  % T-shape
+    0.785693314242318  % Rectangle
+    0.78525562152532  % Two squares
+    0.794733908648626  % Tall-stem T
+    0.790321967235008  % Short-stem T
+    0.785367266354203  % Wide T
+];
 substructuringCG = true; % substructuring: true solves its interface system by PCG
                          % without forming S (iterations in iters_Substructuring);
                          % false forms S and solves it directly
@@ -80,10 +95,12 @@ plotFormats = {'png','fig'};   % file types each figure is saved as
 localRoot = '';       % local folder for each run's results; '' = 'DD results' in the current folder
 resultsRoot = '';     % MATLAB Drive folder they are copied to; '' = 'DD results' in your MATLAB Drive
 
-opts.type = 'ict';    % pcg's incomplete Cholesky preconditioner, as in Lab2DTDriver
-opts.droptol = 1e-2;
+opts.type = 'ict';    % threshold incomplete Cholesky preconditioner
+opts.droptol = 7e-5;  % tuned tolerance for Cartesian ordering
 validateattributes(nRepeats,{'numeric'},{'scalar','integer','positive'});
-validateattributes(omegaFixed,{'numeric'},{'scalar','real','finite','positive'});
+validateattributes(omegaByGeom,{'numeric'},{'vector','real','finite','positive','<',1});
+assert(numel(omegaByGeom)==size(geoms,1), ...
+       'omegaByGeom must have one entry per row of geoms.');
 validateattributes(workerList,{'numeric'},{'vector','integer','positive','finite'});
 assert(numel(unique(workerList)) == numel(workerList), 'Worker counts must be unique.');
 workerList = sort(workerList(:).');
@@ -163,7 +180,18 @@ end
 assert(~isempty(workerList),'No requested worker count is available.');
 assert(exist('addSchwarzPCG','file') ~= 0,'addSchwarzPCG.m must be on the MATLAB path.');
 fprintf('Requested workers: %s; all-core assembly/reference/eigs: %d.\n',mat2str(workerList),allCompThreads);
-fprintf('useOmegaOpt = %d; omegaFixed = %g; splitSetup = %d.\n',useOmegaOpt,omegaFixed,splitSetup);
+fprintf('useOmegaOpt = %d; splitSetup = %d.\n',useOmegaOpt,splitSetup);
+fprintf('omegaByGeom (previous spectral optima at n=1024, m=256):\n');
+for g = 1:size(geoms,1)
+    fprintf('  %s: %.15g\n',geoms{g,1},omegaByGeom(g));
+end
+if ~useOmegaOpt
+    fprintf('Reusing omegaByGeom; no eigenvalue computations will be performed.\n');
+    if any(nList ~= 1024) || overlap ~= 0.25
+        warning('omegaByGeom was computed for n=1024, m=256; values for other settings are approximate.');
+    end
+end
+fprintf('IC-PCG: Cartesian ordering, ICT droptol = %g; reordering excluded from solver timings.\n',opts.droptol);
 
 %% Initialize the study
 [gIdx,nIdx] = ndgrid(1:size(geoms,1),1:numel(nList));
@@ -183,6 +211,8 @@ results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,0);
 %% Warm-up and memory measurement
 [A0,b0,I10,I20,Gamma0,J10,J20] = Lap2DTshape(4,2,2,2,1,2,GaussSource(2,2,peak,width),c,1);
 warm = {A0,b0,{I10,I20},Gamma0,{J10,J20}};
+warmIC = warm;
+[warmIC{1},warmIC{2}] = cartesianSystem(A0,b0,warm{3},Gamma0);
 clear A0 b0 I10 I20 Gamma0 J10 J20
 if useOmegaOpt
     try
@@ -210,6 +240,7 @@ for caseID = 1:nCases
     n = cases(caseID,2);
     m = overlap*n;
     h = 1/n;
+    omega = omegaByGeom(cases(caseID,1));
     fprintf('\nCase %d of %d: %s, n = %d, m = %d\n',caseID,nCases,name,n,m);
     maxNumCompThreads(allCompThreads);
     resetMem();
@@ -228,7 +259,7 @@ for caseID = 1:nCases
             t = t + 1;
             domainCol{t} = name;
             res(t,[col.x1,col.y1,col.x2,col.y2,col.a,col.n,col.m,col.h,col.study]) = [x1,y1,x2,y2,a,n,m,h,1];
-            res(t,[col.k,col.c,col.omega,col.workers,col.cgTol,col.mem_build]) = [2,c,omegaFixed,failedP,cgTol,failedMem];
+            res(t,[col.k,col.c,col.omega,col.workers,col.cgTol,col.mem_build]) = [2,c,omega,failedP,cgTol,failedMem];
             for failedJ = 1:numel(methodTags)
                 res(t,col.(['status_' methodTags{failedJ}])) = -1;
             end
@@ -251,8 +282,8 @@ for caseID = 1:nCases
         uRef = [];
         fprintf('Reference failed: %s\n',err.message);
     end
-    omega = omegaFixed;
-    spec = nan(1,4);
+    % Leave spectral diagnostics unavailable when reusing omega; eigs costs zero.
+    spec = [NaN,NaN,NaN,0];
     if useOmegaOpt
         tEig = tic;
         try
@@ -263,14 +294,18 @@ for caseID = 1:nCases
             if eigFlag == 0 && isfinite(spec(3)) && spec(3)>0 && spec(3)<2/spec(2)
                 omega = spec(3);
             else
-                fprintf('Spectrum estimate did not pass checks; using omegaFixed = %g.\n',omegaFixed);
+                fprintf('Spectrum estimate did not pass checks; using omegaByGeom = %.15g.\n',omega);
             end
         catch err
             spec(4) = toc(tEig);
-            fprintf('Spectrum estimate failed: %s. Using omegaFixed = %g.\n',err.message,omegaFixed);
+            fprintf('Spectrum estimate failed: %s. Using omegaByGeom = %.15g.\n',err.message,omega);
         end
     end
-    fprintf('N=%d, NC=%d, lambdaMin=%g, lambdaMax=%g, omegaOpt=%g, omega=%g, eigs time=%g s\n',N,numel(Gamma),spec(1),spec(2),spec(3),omega,spec(4));
+    if useOmegaOpt
+        fprintf('N=%d, NC=%d, lambdaMin=%g, lambdaMax=%g, omegaOpt=%g, omega=%.15g, eigs time=%g s\n',N,numel(Gamma),spec(1),spec(2),spec(3),omega,spec(4));
+    else
+        fprintf('N=%d, NC=%d, omega=%.15g (reused), eigs time=0 s\n',N,numel(Gamma),omega);
+    end
     plotted = false;
     for p = workerList
         if ismember(p,skipped), continue; end
@@ -288,7 +323,11 @@ for caseID = 1:nCases
         if usePool || ~ismember(p,warmed)
             for j = 1:numel(methodTags)
                 try
-                    solveMethod(methodTags{j},warm{:},cgTol,maxIter,omegaFixed,opts,substructuringCG);
+                    if strcmp(methodTags{j},'pcg')
+                        solveMethod(methodTags{j},warmIC{:},cgTol,maxIter,omega,opts,substructuringCG);
+                    else
+                        solveMethod(methodTags{j},warm{:},cgTol,maxIter,omega,opts,substructuringCG);
+                    end
                 catch err
                     fprintf('Warm-up for %s failed: %s\n',methodLabels{j},err.message);
                 end
@@ -324,10 +363,25 @@ for caseID = 1:nCases
             u = []; status = -1;
             maxNumCompThreads(p);
             resetMem();
+            solveA = A; solveB = b; cartOrder = [];
             try
-                [out,tRun] = timeRuns(@() solveMethod(tag,A,b,Ik,Gamma,Jk,cgTol,maxIter,omega,opts, ...
+                if strcmp(tag,'pcg')
+                    % Only IC-PCG uses the Cartesian system. Prepare it once
+                    % for both the full solves and the one-step diagnostics.
+                    tReorder = tic;
+                    [solveA,solveB,cartOrder] = cartesianSystem(A,b,Ik,Gamma);
+                    fprintf('  Cartesian reordering: %g s (excluded from time_pcg).\n',toc(tReorder));
+                end
+                [out,tRun] = timeRuns(@() solveMethod(tag,solveA,solveB,Ik,Gamma,Jk,cgTol,maxIter,omega,opts, ...
                                                       substructuringCG),3,nRepeats);
                 [u,iter,flag] = out{:}; clear out
+                if strcmp(tag,'pcg')
+                    % Restore arrowhead ordering for residuals, errors and plots.
+                    uOriginal = zeros(size(b));
+                    uOriginal(cartOrder) = u;
+                    u = uOriginal;
+                    clear uOriginal
+                end
                 [relErr,relres,status,absres] = assessSolution(u,uRef,A,b,cgTol,flag);
                 res(t,[col.(['err_' tag]),col.(['time_' tag]),col.(['relres_' tag]),col.(['status_' tag]),col.(['absres_' tag])]) = [relErr,tRun,relres,status,absres];
                 if isfield(col,['iters_' tag]), res(t,col.(['iters_' tag])) = iter; end
@@ -344,9 +398,10 @@ for caseID = 1:nCases
             results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,t);
             if splitSetup && isfield(col,['setup_' tag]) && isfinite(res(t,col.(['time_' tag])))
                 res(t,[col.(['setup_' tag]),col.(['periter_' tag])]) = splitTime( ...
-                    @() solveMethod(tag,A,b,Ik,Gamma,Jk,cgTol,1,omega,opts,substructuringCG),3,nRepeats, ...
+                    @() solveMethod(tag,solveA,solveB,Ik,Gamma,Jk,cgTol,1,omega,opts,substructuringCG),3,nRepeats, ...
                     res(t,col.(['time_' tag])),res(t,col.(['iters_' tag])));
             end
+            clear solveA solveB cartOrder uOriginal
             results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,t);
             maxNumCompThreads(allCompThreads);
             % A compact stats entry is available even without solution figures.
@@ -542,9 +597,21 @@ function [u,iter,flag] = solveMethod(tag,A,b,Ik,Gamma,Jk,tol,maxIter,omega,opts,
     end
 end
 
+function [Ac,bc,perm] = cartesianSystem(A,b,Ik,Gamma)
+% Lap2DTshape numbers each interior row from left to right, first I1,
+% then I2, then Gamma. In Cartesian order, the interface row lies between
+% the lower and upper interiors, independently of the stem's offset.
+% perm maps Cartesian indices to the original arrowhead indices.
+    perm = [Ik{1}(:); Gamma(:); Ik{2}(:)];
+    assert(numel(perm)==size(A,1) && numel(b)==size(A,1), ...
+           'Invalid Cartesian permutation size.');
+    Ac = A(perm,perm);
+    bc = b(perm);
+end
+
 function [u,iter,flag] = solveICCG(A,b,tol,maxIter,opts)
-% pcg with an incomplete Cholesky preconditioner, built here so that its
-% cost is part of pcg's run time.
+% PCG on the already Cartesian-ordered system. The incomplete Cholesky
+% factorization and its transpose are included in the measured solver time.
     L = ichol(A,opts);
     [u,flag,~,iter] = pcg(A,b,tol,maxIter,L,L',zeros(size(b)));   % zero initial guess
 end
@@ -596,7 +663,7 @@ function names = scalabilityColumns()
 %                     (nCols*xSub) x (nRows*ySub)
 %   c, omega          the Dirichlet value and the relaxation parameter
 %                     additive Schwarz used (the case's omega_opt, or
-%                     omegaFixed)
+%                     the reused geometry-specific value from omegaByGeom)
 %   workers           the worker count: the thread workers and the
 %                     computational threads every method had
 %   poolWorkers       the size of the thread pool that ran (0: none, so the
@@ -623,8 +690,11 @@ function names = fixedProblemColumns()
 %                         additive Schwarz, for the case (from eigs)
 %   omegaOpt              2/(lambdaMin + lambdaMax), the case's theoretical
 %                         optimum omega (the column omega holds the one used)
+%                         lambdaMin, lambdaMax and omegaOpt are NaN when
+%                         reusing omegaByGeom instead of running eigs.
 %   time_eigs             how long eigs took (once per case, on all cores;
-%                         not part of additive Schwarz's run time)
+%                         not part of additive Schwarz's run time); zero
+%                         when reusing omegaByGeom
 %   setup_*, periter_*    for pcg, both Schwarz methods and AS-pcg: the setup
 %                         time and the time per iteration (see splitTime);
 %                         the iterations took periter_* x iters_* in all
@@ -859,7 +929,7 @@ function [fig, stats, printed] = visualizeQuietly(varargin)
 end
 
 function appendText(file, txt)
-% Adds txt to the end of file; a failed write is reported but doesn't stop
+% Adds txt to the end of the file; a failed write is reported but doesn't stop
 % the run.
     fid = fopen(file, 'a');
     if fid < 0
@@ -891,7 +961,7 @@ function saveFigure(fig, folder, name, formats)
             end
             [ok, msg] = movefile(tmp, file, 'f');
             if ~ok
-                error('Could not save %s: %s', file, msg);
+                error('%s', msg);
             end
         catch err
             if isfile(tmp)
