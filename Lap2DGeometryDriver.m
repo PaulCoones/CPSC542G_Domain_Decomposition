@@ -33,7 +33,7 @@
 clear; clc;
 
 %% Settings
-runName = 'updated_final_geometry';   % names this run's folder and files,
+runName = 'updated_final_geometry_TRUE';   % names this run's folder and files,
                                    % e.g. 'Nov_28_Overnight_Geometry_Test'
 addTimestamp = true;   % add the date and time (to the minute) to the folder name, so no run
                        % overwrites another; false: a folder of the same name is reused, its
