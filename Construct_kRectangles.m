@@ -230,7 +230,6 @@ end
 % purposes.
 assert(count == numNNZ,'Unexpected number of nonzero entries.');
 clear q qLower idx
-
 % Construct the sparse finite-difference matrix.
 A = sparse(rows,cols,values,N,N);
 
@@ -266,6 +265,10 @@ for j = 1:Ny
 end
 clear q xCoords
 
+
+%%%% AI Acknowledgement: To determine the overlap, we got help from
+%%%% chatGPT, as it was quite non-trivial.
+%%%%
 % If the corresponding output is requested, construct overlapping subdomains
 % Jk{1},...,Jk{k} for subsequent use in the additive and multiplicative
 % Schwarz methods.
@@ -299,5 +302,6 @@ if nargout > 4
         end
     end
 end
+%%%% END OF CHATGPT USAGE
 
 end

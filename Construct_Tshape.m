@@ -1,5 +1,5 @@
 %{
-    Construct_Tshape.m provides a function for discretizing Poisson's equation 
+    Construct_Tshape.m provides a function for discretizing Poison's equation 
     subject to a source and under constant Dirichlet boundary conditions (BCs) 
     u = c along all exterior boundaries of the domain.
     The domain of interest is T-shaped, on which we apply (uniform &
@@ -40,7 +40,7 @@ function [A, b, I1, I2, Gamma, J1, J2] = Construct_Tshape(x1, y1, x2, y2, a, ...
 %   [A,b,I1,I2,Gamma,J1,J2] = ...
 %       Construct_Tshape(4,2,2,2,1,1,sourceFcn,1,1);
 %
-% Note that for this Example Input:
+% Note, for this Example Input:
 %   Subdomain 1: [0,4] x [0,2]
 %   Subdomain 2: [1,3] x [2,4]
 %   Uniform grid spacing h = 1.
