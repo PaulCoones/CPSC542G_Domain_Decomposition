@@ -1,25 +1,30 @@
-% u = Substructuring(A, b, Ik, Gamma)
+%{
+    Substructuring.m
+%}
+
+
+function [u, iters] = Substructuring(A, b, Ik, Gamma, enableCG, tol, maxit)
+
+% [u, iters] = Substructuring(A, b, Ik, Gamma, enableCG, tol, maxit)
 %   Solves the sparse linear system A*u = b by non-overlapping
-%   substructuring (the Schur complement method). The unknowns are split
-%   into the interiors of K subdomains, Ik{1},...,Ik{K}, and the shared
-%   interface Gamma. In parallel, each subdomain block Bk = A(Ik{k},Ik{k})
-%   is Cholesky factored (Bk = Lk*Lk') and its contribution to the
-%   interface system is formed. The interface system
-%       S*uG = gS,  where  S  = C - sum_k Ek'*inv(Bk)*Ek
-%                          gS = g - sum_k Ek'*inv(Bk)*fk
-%   with C = A(Gamma,Gamma), Ek = A(Ik{k},Gamma), g = b(Gamma) and
-%   fk = b(Ik{k}), is then solved (see enableCG). Finally, each subdomain's
-%   unknowns are recovered in parallel by back-substitution,
+%   substructuring (the Schur complement method).
+%     enableCG = true (default): MATLAB's pcg, preconditioned by C the
+%       interface matrix, without forming S. pcg's tolerance is rescaled to 
+%       tol*||b||/||gS||, so that tol bounds the relative residual 
+%       ||b - A*u||/||b|| of the whole system. If uG = 0
+%       already meets the tolerance (e.g. K = 1, with no interface), pcg is
+%       skipped. A warning is issued if pcg does not converge.
+%     enableCG = false: S is formed explicitly (dense) and the interface
+%       system is solved directly with backslash.
+%   Finally, each subdomain's unknowns are recovered in parallel,
 %       uk = inv(Bk)*(fk - Ek*uG),
-%   using the Cholesky factors (inv(Bk) is never formed). If enableCG is 
-%   true (the default), the interface system is solved
-%   by conjugate gradients without forming S: each product S*p costs one
-%   forward and one back substitution per subdomain. Otherwise S is
-%   formed and the interface system is solved directly.
+%   by forward and back substitution with the Cholesky factors
+%   (inv(Bk) is never formed).
 % Returns:
-%   u, the solution of A*u = b, where u(Ik{k}) holds the unknowns of
+%   u, the N x 1 solution of A*u = b, where u(Ik{k}) holds the unknowns of
 %   subdomain k and u(Gamma) holds the interface unknowns
-%   iters, the number of CG iterations used (0 for the direct solve)
+%   iters, the number of pcg iterations used (0 for the direct solve, or
+%   when pcg is skipped)
 % Requires: A is a sparse symmetric positive definite N x N matrix with
 %           no coupling between different subdomain interiors, i.e.
 %           A(Ik{i},Ik{j}) = 0 for i ~= j
@@ -29,24 +34,23 @@
 %           Gamma is a vector of the global indices of the interface
 %           unknowns, such that Ik{1},...,Ik{K} and Gamma together
 %           contain each index in 1:N exactly once
-%           A parallel pool is optional: without one, the parfor loops
-%           run serially
 %           enableCG is a logical scalar (default true)
 %           tol is a positive real tolerance on the relative residual
-%           ||b - A*u|| / ||b|| of the whole system (default 1e-8); pcg's
-%           tolerance on the interface system is rescaled to match it
-%           maxit is a positive integer, the maximum number of CG
+%           ||b - A*u|| / ||b|| of the whole system (default 1e-8)
+%           maxit is a positive integer, the maximum number of pcg
 %           iterations (default 1000)
+%           A parallel pool is optional: without one, the parfor loops
+%           run serially
 % -----------------------------------
 % Example Input:
 %   sourceFcn = @(x,y) x+y;
-%   [A,b,I1,I2,Gamma] = Construct_Tshape(4,2,2,2,1,1,sourceFcn,1,1);
-%   u = Substructuring(A, b, {I1, I2}, Gamma);
+%   [A,b,I1,I2,Gamma] = Lap2DTshape(4,2,2,2,1,1,sourceFcn,1,1);
+%   [u, iters] = Substructuring(A, b, {I1, I2}, Gamma);
 %
 % Example Output:
 %   u = [1.9562; 2.8247; 2.4562; 2.7216; 2.8866]
+%   iters = 1
 
-function [u, iters] = Substructuring(A, b, Ik, Gamma, enableCG, tol, maxit)
 arguments
     A
     b
