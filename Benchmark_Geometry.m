@@ -6,8 +6,8 @@
 %%%    CLAUDE AND CHATGPT     %%%
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-%% Lap2DGeometryDriver.m
-% Geometry comparison aligned with VaryingWorkersVaryingSubdomains.m.
+%% Benchmark_Geometry.m
+% Geometry comparison aligned with Benchmark_Workers_Subdomains.m.
 % Eight original two-subdomain geometries, fixed physical overlap, all requested
 % worker counts at each mesh resolution. The source remains interface-centred.
 % Shared CSV columns are kept in the same order as the reference driver.
@@ -27,7 +27,7 @@
 % iters_Substructuring) or forms S and solves it directly (false).
 % Individual solution plots are made only at the first available worker count;
 % CSV checkpoints and per-worker summary plots retain all worker counts.
-% Requires Lap2DTshape, GaussSource, Substructuring, multSchwarz, addSchwarz,
+% Requires Construct_Tshape, Construct_gaussSource, Substructuring, multSchwarz, addSchwarz,
 % addSchwarzPCG and visualizeMySolution (when visualize=true).
 
 clear; clc;
@@ -41,7 +41,7 @@ addTimestamp = true;   % add the date and time (to the minute) to the folder nam
 
 % Each row is {name, x1, y1, x2, y2, a}. Every geometry has area 12 and an
 % interface of length 2, except the two squares (area 8). a = 0.5 and 1.5
-% need the Lap2DTshape that allows a non-integer a (with n*a whole).
+% need the Construct_Tshape that allows a non-integer a (with n*a whole).
 geoms = {
     'L-shape',       4, 2, 2, 2, 0
     'Asymmetric T',  4, 2, 2, 2, 0.5
@@ -55,7 +55,7 @@ geoms = {
 
 % Every geometry is run at each n, then each worker count.
 nList = [64 128 256 512 768 1024];
-overlap = 0.25;    % m = overlap*n grid layers, as in study 1 of Lab2DTDriver
+overlap = 0.25;    % m = overlap*n grid layers, as in study 1 of Benchmark_Mesh
 peak = 1;
 width = 1;
 sourceOnInterface = true;   % centre the source on the middle of the interface, (a + x2/2, y1)
@@ -209,7 +209,7 @@ res = nan(nTotal,numel(colNames));
 results = checkpoint(csvFile,saveCSV,domainCol,res,colNames,0);
 
 %% Warm-up and memory measurement
-[A0,b0,I10,I20,Gamma0,J10,J20] = Lap2DTshape(4,2,2,2,1,2,GaussSource(2,2,peak,width),c,1);
+[A0,b0,I10,I20,Gamma0,J10,J20] = Construct_Tshape(4,2,2,2,1,2,Construct_gaussSource(2,2,peak,width),c,1);
 warm = {A0,b0,{I10,I20},Gamma0,{J10,J20}};
 warmIC = warm;
 [warmIC{1},warmIC{2}] = cartesianSystem(A0,b0,warm{3},Gamma0);
@@ -249,7 +249,7 @@ for caseID = 1:nCases
         assert(all(abs(gridVals-round(gridVals)) <= 1e-9),'Discretization parameters must be integers in grid units.');
         sourceFcn = makeSource(x1,y1,x2,a,peak,width,sourceOnInterface);
         tBuild = tic;
-        [A,b,I1,I2,Gamma,J1,J2] = Lap2DTshape(x1,y1,x2,y2,a,n,sourceFcn,c,m);
+        [A,b,I1,I2,Gamma,J1,J2] = Construct_Tshape(x1,y1,x2,y2,a,n,sourceFcn,c,m);
         buildTime = toc(tBuild);
     catch err
         fprintf('Assembly failed: %s\n',err.message);
@@ -598,7 +598,7 @@ function [u,iter,flag] = solveMethod(tag,A,b,Ik,Gamma,Jk,tol,maxIter,omega,opts,
 end
 
 function [Ac,bc,perm] = cartesianSystem(A,b,Ik,Gamma)
-% Lap2DTshape numbers each interior row from left to right, first I1,
+% Construct_Tshape numbers each interior row from left to right, first I1,
 % then I2, then Gamma. In Cartesian order, the interface row lies between
 % the lower and upper interiors, independently of the stem's offset.
 % perm maps Cartesian indices to the original arrowhead indices.
@@ -618,23 +618,23 @@ end
 
 function sourceFcn = makeSource(x1,y1,x2,a,peak,width,onInterface)
     if onInterface
-        sourceFcn = GaussSource(a+x2/2,y1,peak,width);
+        sourceFcn = Construct_gaussSource(a+x2/2,y1,peak,width);
     else
-        sourceFcn = GaussSource(x1/2,y1,peak,width);
+        sourceFcn = Construct_gaussSource(x1/2,y1,peak,width);
     end
 end
 
-%% CSV schema shared with VaryingWorkersVaryingSubdomains.m
+%% CSV schema shared with Benchmark_Workers_Subdomains.m
 
 function names = csvColumns()
 % The numeric columns of the results CSV, after the text column 'domain'
 % (the geometry's name). Both drivers write exactly these columns, so their
 % CSVs can be stacked:
-%   x1, y1, x2, y2, a        the geometry, as passed to Lap2DTshape
+%   x1, y1, x2, y2, a        the geometry, as passed to Construct_Tshape
 %   n, m, h, study           the grid (h = 1/n), the Schwarz overlap in grid
 %                            layers and its rule (1: m = overlap*n, 2: m = 2)
 %   N, NC                    the numbers of unknowns and interface unknowns
-%   time_build, mem_build    building the system with Lap2DTshape
+%   time_build, mem_build    building the system with Construct_Tshape
 %   time_direct, mem_direct  the direct solve A\b, the reference
 %   per method               err (relative to A\b), time (setup included),
 %                            iters (iterative methods only), mem, relres
@@ -716,7 +716,7 @@ end
 function [tags, labels, colors, markers] = methodStyle()
 % The six methods in the order they run: the tags of their CSV columns,
 % their labels, and the colour and marker each keeps in every plot (the
-% first five as in Lap2DTDriver's summary).
+% first five as in Benchmark_Mesh's summary).
     tags    = {'direct', 'pcg', 'Substructuring', 'multSchwarz', 'addSchwarz', 'ASpcg'};
     labels  = {'A\b', 'pcg (ichol)', 'Substructuring', 'Multiplicative Schwarz', ...
                'Additive Schwarz', 'AS-pcg'};

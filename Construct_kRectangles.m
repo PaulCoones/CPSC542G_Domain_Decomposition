@@ -1,5 +1,5 @@
 %{
-    Lap2D_kRectangles.m provides a function for discretizing Poisson's equation
+    Construct_kRectangles.m provides a function for discretizing Poisson's equation
     subject to a source and under constant Dirichlet boundary conditions (BCs)
     u = c along all exterior boundaries of the domain.
     The domain of interest is rectangular, consisting of k equally sized
@@ -9,9 +9,9 @@
 %}
 
 function [A, b, Ik, Gamma, Jk, gridInds] = ...
-                Lap2D_kRectangles(x, y, k, n, sourceFcn, c, m, nRows)
+                Construct_kRectangles(x, y, k, n, sourceFcn, c, m, nRows)
 % [A, b, Ik, Gamma, Jk, gridInds] = ...
-%               Lap2D_kRectangles(x, y, k, n, sourceFcn, c, m, nRows)
+%               Construct_kRectangles(x, y, k, n, sourceFcn, c, m, nRows)
 %   Returns the sparse finite-difference matrix A and source vector b
 %   corresponding to the discretization of Poisson's equation on a
 %   specified rectangular domain with:
@@ -44,7 +44,7 @@ function [A, b, Ik, Gamma, Jk, gridInds] = ...
 % Example Input:
 %   sourceFcn = @(x,y) x+y;
 %   [A,b,Ik,Gamma,Jk,gridInds] = ...
-%       Lap2D_kRectangles(2,1,6,2,sourceFcn,1,1,2);
+%       Construct_kRectangles(2,1,6,2,sourceFcn,1,1,2);
 %
 % Note that for this Example Input:
 %   Global domain: [0,6] x [0,2].
@@ -276,7 +276,7 @@ if nargout > 4
     % So, for m = 0, adjacent subdomains still share interface unknowns.
     %
     % Extend each subdomain by m additional layers of unknowns per edge.
-    % Unlike the graph-distance expansion in Lap2DTshape.m, this extension
+    % Unlike the graph-distance expansion in Construct_Tshape.m, this extension
     % preserves the rectangular shape of each subdomain and includes the
     % diagonal corners of the extended rectangle.
     %

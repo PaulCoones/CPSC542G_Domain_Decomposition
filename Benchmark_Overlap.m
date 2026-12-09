@@ -6,13 +6,13 @@
 %%%    CLAUDE AND CHATGPT     %%%
 %%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
 
-%% Lap2DTOverlapDriver.m
+%% Benchmark_Overlap.m
 % Driver script: how multiplicative and additive Schwarz, and pcg
 % preconditioned by additive Schwarz (AS-pcg, with addSchwarzPCG), depend on
-% the overlap m (in grid layers) on the T-shaped domain of Lap2DTDriver,
+% the overlap m (in grid layers) on the T-shaped domain of Benchmark_Mesh,
 % with the grid fixed at n = 1024. The T-shape, source, Dirichlet value,
 % tolerance, iteration limit and relaxation parameter are those of
-% Lap2DTDriver. pcg (with an incomplete Cholesky preconditioner) and
+% Benchmark_Mesh. pcg (with an incomplete Cholesky preconditioner) and
 % substructuring (by default its interface system solved by PCG, S never
 % formed; substructuringCG = false forms S and solves it directly) don't
 % use the overlap, so they and the reference A\b run once, on the first
@@ -22,11 +22,11 @@
 % the largest n do in the other drivers, and an interrupted run keeps the
 % faster cases it finished.
 % The timing, thread limits, peak-memory measurement, output folders,
-% figure handling and CSV columns are the same as in Lap2DTDriver and
+% figure handling and CSV columns are the same as in Benchmark_Mesh and
 % Lap2DFixedWorkersScalingSubdomains, so the CSVs can be stacked (their
-% first columns are Lap2DGeometryDriver's). This driver's rows have
+% first columns are Benchmark_Geometry's). This driver's rows have
 % study = 3 (n fixed, m varied); its rows with m = 2 and m = n/4 repeat
-% Lap2DTDriver's studies 2 and 1 at the same n. The functions at the end of
+% Benchmark_Mesh's studies 2 and 1 at the same n. The functions at the end of
 % the file that judge, record, save and plot the results, and the summary
 % plots' handling of runs that didn't converge, are the same as in
 % Lap2DFixedWorkersScalingSubdomains.
@@ -58,7 +58,7 @@
 %   the geometry (domain, x1, y1, x2, y2, a), n (h = 1/n), m, the study (3),
 %   the number of unknowns N and the number of interface unknowns NC,
 %   the time and peak memory of building the system and the overlapping
-%   subdomains for that m with Lap2DTshape (part of no method's run time),
+%   subdomains for that m with Construct_Tshape (part of no method's run time),
 %   for each Schwarz method and AS-pcg: the error relative to the direct
 %   solve, err = ||u - A\b|| / ||A\b||, the run time (setup included; the
 %   fastest of nRepeats runs), the iterations, the peak memory, the true
@@ -85,15 +85,15 @@
 % joined to its neighbours by a dashed line.
 %
 % Requires on the MATLAB path:
-%   Lap2DTshape.m          [A, b, I1, I2, Gamma, J1, J2] = ...
-%                              Lap2DTshape(x1, y1, x2, y2, a, n, sourceFcn, c, m)
+%   Construct_Tshape.m          [A, b, I1, I2, Gamma, J1, J2] = ...
+%                              Construct_Tshape(x1, y1, x2, y2, a, n, sourceFcn, c, m)
 %   Substructuring.m       [u, iters] = Substructuring(A, b, Ik, Gamma, enableCG, ...
 %                                                  tol, maxit)
 %   multSchwarz.m          [u, iters] = multSchwarz(A, b, Jk, tol, maxSweeps, uInit)
 %   addSchwarz.m           [u, iters] = addSchwarz(A, b, Jk, tol, maxSweeps, uInit, omega)
 %   addSchwarzPCG.m        [x, flag, relres, iter] = addSchwarzPCG(A, b, Jk, tol, maxIters)
-%   GaussSource.m          sourceFcn = GaussSource(xo, yo, peak, width)
-%   visualizeMySolution.m  the six-panel plot of one solution of a Lap2DTshape system
+%   Construct_gaussSource.m          sourceFcn = Construct_gaussSource(xo, yo, peak, width)
+%   visualizeMySolution.m  the six-panel plot of one solution of a Construct_Tshape system
 
 clear; clc;
 
@@ -107,7 +107,7 @@ addTimestamp = true;       % add the date and time (to the minute) to the folder
 n     = 1024;              % the grid is fixed: h = 1/n
 mList = [2 4 8 16 32 64 128 256 341 512 683 768 922];   % the overlaps tested, in grid layers
 
-% The T-shape, source and Dirichlet value of Lap2DTDriver
+% The T-shape, source and Dirichlet value of Benchmark_Mesh
 domainName = 'T-shape';    % this geometry's name in the CSV's domain column
 x1 = 4;
 y1 = 2;
@@ -117,7 +117,7 @@ a = 1;
 
 peak = 1;
 width = 1;
-sourceFcn    = GaussSource(x1/2, y1, peak, width);   % the middle of the interface, (2, 2)
+sourceFcn    = Construct_gaussSource(x1/2, y1, peak, width);   % the middle of the interface, (2, 2)
 c            = 0;          % Dirichlet value on the outer boundary
 cgTol        = 1e-8;      % tolerance for pcg and the Schwarz iterations
 maxIter      = 3000;       % iteration limit for pcg and both Schwarz methods: a safety stop
@@ -217,7 +217,7 @@ if useParallel && ~isempty(ver('parallel'))
         end
         nWorkers = pool.NumWorkers;
     catch err
-        warning('Lap2DTOverlapDriver:noPool', 'Could not start a thread pool: %s', err.message);
+        warning('Benchmark_Overlap:noPool', 'Could not start a thread pool: %s', err.message);
     end
 end
 maxNumCompThreads('automatic');     % all cores, undoing any limit left from an earlier run
@@ -228,7 +228,7 @@ fprintf(['Thread workers: %d (0 means no pool). Computational threads: %d for bu
         nWorkers, allCompThreads, nThreads);
 
 %% Warm-up: the first call of each code path is slower (compilation, worker set-up)
-[A0, b0, I10, I20, Gamma0, J10, J20] = Lap2DTshape(4, 2, 2, 2, 1, 2, sourceFcn, c, 1);
+[A0, b0, I10, I20, Gamma0, J10, J20] = Construct_Tshape(4, 2, 2, 2, 1, 2, sourceFcn, c, 1);
 x0 = A0 \ b0; %#ok<NASGU>
 [~, ~] = icholPcg(A0, b0, cgTol, maxIter);
 Substructuring(A0, b0, {I10, I20}, Gamma0, substructuringCG, cgTol, maxIter);
@@ -253,8 +253,8 @@ end
 %% Run the study
 nCases    = numel(cases);
 domainCol = repmat({domainName}, nCases, 1);   % the CSV's 'domain' column
-% The same columns as Lap2DTDriver's and Lap2DFixedWorkersScalingSubdomains'
-% CSVs: Lap2DGeometryDriver's (see csvColumns), after the text column
+% The same columns as Benchmark_Mesh's and Lap2DFixedWorkersScalingSubdomains'
+% CSVs: Benchmark_Geometry's (see csvColumns), after the text column
 % 'domain', then scalabilityColumns and residualColumns, so the CSVs can be
 % stacked
 colNames = [csvColumns(), scalabilityColumns(), residualColumns(), substructuringColumns()];
@@ -328,12 +328,12 @@ for t = 1:nCases
     resetMem();
     tBuild = tic;
     try
-        [A, b, I1, I2, Gamma, J1, J2] = Lap2DTshape(x1, y1, x2, y2, a, ...
+        [A, b, I1, I2, Gamma, J1, J2] = Construct_Tshape(x1, y1, x2, y2, a, ...
                                         n, sourceFcn, c, m);
         built = true;
         res(t, col.time_build) = toc(tBuild);
     catch err
-        notes{end + 1} = sprintf('Lap2DTshape failed: %s', err.message);
+        notes{end + 1} = sprintf('Construct_Tshape failed: %s', err.message);
     end
     res(t, col.mem_build) = memPeak();
 
@@ -705,7 +705,7 @@ end
 
 function overlapAxes(ax, x, yLab, ttl)
 % Log scales, ticks at the m values, grid, box and labels for one panel
-% (as logAxes in Lap2DTDriver, against m instead of n).
+% (as logAxes in Benchmark_Mesh, against m instead of n).
     set(ax, 'XScale', 'log', 'YScale', 'log');
     xticks(ax, unique(x));
     xtickangle(ax, 45);
@@ -728,8 +728,8 @@ function names = scalabilityColumns()
 %   xSub, ySub        the size of each subdomain; the domain is
 %                     (nCols*xSub) x (nRows*ySub)
 %   c, omega          the Dirichlet value and the relaxation parameter of
-%                     additive Schwarz (Lap2DTDriver, Lap2DGeometryDriver
-%                     and Lap2DTOverlapDriver use c = 1 and omega = 0.5)
+%                     additive Schwarz (Benchmark_Mesh, Benchmark_Geometry
+%                     and Benchmark_Overlap use c = 1 and omega = 0.5)
 %   workers           the thread workers and computational threads of pcg,
 %                     substructuring, both Schwarz methods and AS-pcg
 %                     (nThreads; A\b runs on all cores)
@@ -763,7 +763,7 @@ end
 function [tags, labels, colors, markers] = methodStyle()
 % The six methods in the order they run: the tags of their CSV columns,
 % their labels, and the colour and marker each keeps in every plot (the
-% first five as in Lap2DTDriver's summary).
+% first five as in Benchmark_Mesh's summary).
     tags    = {'direct', 'pcg', 'Substructuring', 'multSchwarz', 'addSchwarz', 'ASpcg'};
     labels  = {'A\b', 'pcg (ichol)', 'Substructuring', 'Multiplicative Schwarz', ...
                'Additive Schwarz', 'AS-pcg'};
@@ -880,7 +880,7 @@ function rows = sortedRows(T, mask, key)
     rows = rows(order, :);
 end
 
-%% Local functions shared by Lab2DTDriver and Lab2DGeometryDriver
+%% Local functions shared by Benchmark_Mesh and Benchmark_Geometry
 % Common utilities from the other drivers. assessSolution additionally
 % returns the absolute residual for this driver's residual plots.
 
@@ -888,11 +888,11 @@ function names = csvColumns()
 % The numeric columns of the results CSV, after the text column 'domain'
 % (the geometry's name). Both drivers write exactly these columns, so their
 % CSVs can be stacked:
-%   x1, y1, x2, y2, a        the geometry, as passed to Lap2DTshape
+%   x1, y1, x2, y2, a        the geometry, as passed to Construct_Tshape
 %   n, m, h, study           the grid (h = 1/n), the Schwarz overlap in grid
 %                            layers and its rule (1: m = overlap*n, 2: m = 2)
 %   N, NC                    the numbers of unknowns and interface unknowns
-%   time_build, mem_build    building the system with Lap2DTshape
+%   time_build, mem_build    building the system with Construct_Tshape
 %   time_direct, mem_direct  the direct solve A\b, the reference
 %   per method               err (relative to A\b), time (setup included),
 %                            iters (iterative methods only), mem, relres

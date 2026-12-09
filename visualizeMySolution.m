@@ -3,7 +3,7 @@
 
 %{
     visualizeMySolution.m visualizes a supplied numerical solution
-    of a system assembled using Lap2DTshape.m.
+    of a system assembled using Construct_Tshape.m.
 
     The supplied numerical solution is never overwritten.
 

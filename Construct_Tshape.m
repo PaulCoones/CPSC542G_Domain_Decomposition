@@ -1,5 +1,5 @@
 %{
-    Lap2DTshape.m provides a function for discretizing Poisson's equation 
+    Construct_Tshape.m provides a function for discretizing Poisson's equation 
     subject to a source and under constant Dirichlet boundary conditions (BCs) 
     u = c along all exterior boundaries of the domain.
     The domain of interest is T-shaped, on which we apply (uniform &
@@ -7,9 +7,9 @@
     sparse matrix A and source vector b to be solved elsewhere.
 %}
 
-function [A, b, I1, I2, Gamma, J1, J2] = Lap2DTshape(x1, y1, x2, y2, a, ...
+function [A, b, I1, I2, Gamma, J1, J2] = Construct_Tshape(x1, y1, x2, y2, a, ...
                                                      n, sourceFcn, c, m)
-% [A, b, I1, I2, Gamma, J1, J2] = Lap2DTshape(x1, y1, x2, y2, a, n, sourceFcn, c, m)
+% [A, b, I1, I2, Gamma, J1, J2] = Construct_Tshape(x1, y1, x2, y2, a, n, sourceFcn, c, m)
 %   Returns the sparse finite-difference matrix A and source vector b
 %   corresponding to the discretization of Poisson's equation on a
 %   specified T-shaped domain with:
@@ -38,7 +38,7 @@ function [A, b, I1, I2, Gamma, J1, J2] = Lap2DTshape(x1, y1, x2, y2, a, ...
 % Example Input:
 %   sourceFcn = @(x,y) x+y;
 %   [A,b,I1,I2,Gamma,J1,J2] = ...
-%       Lap2DTshape(4,2,2,2,1,1,sourceFcn,1,1);
+%       Construct_Tshape(4,2,2,2,1,1,sourceFcn,1,1);
 %
 % Note that for this Example Input:
 %   Subdomain 1: [0,4] x [0,2]
@@ -383,8 +383,8 @@ end
 %%%%
 
 % % Construct coefficient matrices
-% [AL,~,I1L,I2L,GammaL] = Lap2DTshape(4,2,2,2,0,4);
-% [AT,~,I1T,I2T,GammaT] = Lap2DTshape(4,2,2,2,1,4);
+% [AL,~,I1L,I2L,GammaL] = Construct_Tshape(4,2,2,2,0,4);
+% [AT,~,I1T,I2T,GammaT] = Construct_Tshape(4,2,2,2,1,4);
 % 
 % % Colors
 % blue   = [0.22,0.49,0.72];

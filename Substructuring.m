@@ -40,7 +40,7 @@
 % -----------------------------------
 % Example Input:
 %   sourceFcn = @(x,y) x+y;
-%   [A,b,I1,I2,Gamma] = Lap2DTshape(4,2,2,2,1,1,sourceFcn,1,1);
+%   [A,b,I1,I2,Gamma] = Construct_Tshape(4,2,2,2,1,1,sourceFcn,1,1);
 %   u = Substructuring(A, b, {I1, I2}, Gamma);
 %
 % Example Output:

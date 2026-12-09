@@ -1,8 +1,16 @@
-function ICDropTolStudy(quickTest)
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+%%%    AI ACKNOWLEDGEMENT     %%%
+%%%    ------------------     %%%
+%%%  CREATED IN PART THROUGH  %%%
+%%%    THE COMBINED USE OF    %%%
+%%%    CLAUDE AND CHATGPT     %%%
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+function Benchmark_ICHOL_DropTol(quickTest)
 % Compare IC-PCG in block-arrowhead and Cartesian orderings on the
 % standard T-shaped Poisson domain, using the same A and b up to permutation.
-% Requires Lap2DTshape.m and GaussSource.m on the MATLAB path.
-% Run ICOrderingStudyTshape(true) for a smoke test or ICOrderingStudyTshape
+% Requires Construct_Tshape.m and Construct_gaussSource.m on the MATLAB path.
+% Run Benchmark_ICHOL_DropTol(true) for a smoke test or Benchmark_ICHOL_DropTol
 % for the full run. K=2 is fixed by the two rectangles of the T-shape.
 if nargin < 1, quickTest = false; end
 
@@ -20,9 +28,9 @@ cgTol = 1e-8;
 maxIter = 3000;
 c = 0;
 peak = 1; width = 1;
-assert(exist('GaussSource','file')==2, 'Missing GaussSource.m');
-assert(exist('Lap2DTshape','file')==2, 'Missing Lap2DTshape.m');
-f = GaussSource(x1/2,y1,peak,width);
+assert(exist('Construct_gaussSource','file')==2, 'Missing Construct_gaussSource.m');
+assert(exist('Construct_Tshape','file')==2, 'Missing Construct_Tshape.m');
+f = Construct_gaussSource(x1/2,y1,peak,width);
 if quickTest
     nList = [8];
     dropList = [7e-5 1e-4];
@@ -45,7 +53,7 @@ save(fullfile(outDir,'settings.mat'),'x1','y1','x2','y2','a','nList','K','m', ..
     'dropList','nRepeats','threads','cgTol','maxIter','c','peak','width','quickTest');
 
 % Warm up the exact code paths, outside timed measurements.
-[Aw,bw,I1w,I2w,Gw] = Lap2DTshape(x1,y1,x2,y2,a,4,f,c,m);
+[Aw,bw,I1w,I2w,Gw] = Construct_Tshape(x1,y1,x2,y2,a,4,f,c,m);
 pw = [I1w(:); Gw(:); I2w(:)];
 Lw = ichol(Aw,struct('type','ict','droptol',1e-3));
 pcg(Aw,bw,cgTol,maxIter,Lw,Lw');
@@ -66,9 +74,9 @@ summary = table();
 % Reproducible order of tests to reduce systematic warm-up/timing bias.
 stream = RandStream('mt19937ar','Seed',542);
 for n = nList
-    [A,b,I1,I2,Gamma] = Lap2DTshape(x1,y1,x2,y2,a,n,f,c,m);
+    [A,b,I1,I2,Gamma] = Construct_Tshape(x1,y1,x2,y2,a,n,f,c,m);
     N = size(A,1);
-    % Within I1 and I2, Lap2DTshape already uses x-fastest numbering.
+    % Within I1 and I2, Construct_Tshape already uses x-fastest numbering.
     % The Cartesian order is therefore bottom rows, interface, top rows.
     % p maps Cartesian index -> original block-arrowhead index.
     p = [I1(:); Gamma(:); I2(:)];
