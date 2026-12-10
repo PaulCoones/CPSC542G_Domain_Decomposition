@@ -59,6 +59,7 @@ function [A, b, Ik, Gamma, Jk, gridInds] = ...
 %   b, a 33 x 1 source vector.
 %   Ik, a 1 x 6 cell array with 3 interior unknowns per subdomain.
 %   Gamma = (19:33)';
+% -------------------------
 
 
 % Default arguments and assertions
