@@ -24,7 +24,17 @@ function [u, i] = multSchwarz(A, b, Jk, tol, maxSweeps, uInit)
 %   uInit is a real N x 1 vector
 % -----
 % Example Input:
+%   sourceFcn = @(x,y) x+y;
+%   [A,b,I1,I2,Gamma,J1,J2] = Construct_Tshape(4,2,2,2,1,1,sourceFcn,1,0);
+%   Jk = {J1, J2};
+%   tol = 1e-8;
+%   maxSweeps = 1000;
+%   uInit = zeros(size(b));
+%   [u, i] = multSchwarz(A, b, Jk, tol, maxSweeps, uInit)
 % Example Output:
+%   u = [1.9562, 2.8247, 2.4562, 2.7216, 2.8866]'
+%   i = 4
+% -----
 
 % Initalizations
 k = numel(Jk);   % Record the number of subdomains
