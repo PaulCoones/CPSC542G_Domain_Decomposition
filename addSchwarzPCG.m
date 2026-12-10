@@ -34,7 +34,6 @@ function [x, flag, relres, iter] = addSchwarzPCG(A, b, Jk, tol, maxIters)
 %   tol = 1e-8;
 %   maxIters = 100;
 %   [x, flag, relres, iter] = addSchwarzPCG(A, b, Jk, tol, maxIters);
-%
 % Example Output:
 %   x =
 %       1.5000
