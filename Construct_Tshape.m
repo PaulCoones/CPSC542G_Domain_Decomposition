@@ -61,7 +61,7 @@ function [A, b, I1, I2, Gamma, J1, J2] = Construct_Tshape(x1, y1, x2, y2, a, ...
 %   Gamma = 5
 %   J1 = [1;2;3;4;5]
 %   J2 = [2;4;5]
-
+%--------------------------------
 
 % Default arguments and assertions 
 % Converts doubles to integers if necessary
