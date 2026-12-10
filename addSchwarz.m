@@ -26,10 +26,18 @@ function [u, i] = addSchwarz(A, b, Jk, tol, maxSweeps, uInit, omega)
 %   omega is a real positive scalar 
 % -----
 % Example Input:
+%   sourceFcn = @(x,y) x+y;
+%   [A,b,I1,I2,Gamma,J1,J2] = Construct_Tshape(4,2,2,2,1,1,sourceFcn,1,0);
+%   Jk = {J1, J2};
+%   tol = 1e-8;
+%   maxSweeps = 1000;
+%   uInit = zeros(size(b));
+%   omega = 0.5;
+%   [u, i] = addSchwarz(A, b, Jk, tol, maxSweeps, uInit, omega)
 % Example Output:
-
-% Conditions on omega?
-% FIX ME ADD ME:
+%   u = [1.9562, 2.8247, 2.4562, 2.7216, 2.8866]'
+%   i = 30
+% -----
 
 % Initalizations
 k = numel(Jk);   % Record the number of subdomains
