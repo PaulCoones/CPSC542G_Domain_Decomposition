@@ -46,7 +46,6 @@ function [u, iters] = Substructuring(A, b, Ik, Gamma, enableCG, tol, maxit)
 %   sourceFcn = @(x,y) x+y;
 %   [A,b,I1,I2,Gamma] = Lap2DTshape(4,2,2,2,1,1,sourceFcn,1,1);
 %   [u, iters] = Substructuring(A, b, {I1, I2}, Gamma);
-%
 % Example Output:
 %   u = [1.9562; 2.8247; 2.4562; 2.7216; 2.8866]
 %   iters = 1
